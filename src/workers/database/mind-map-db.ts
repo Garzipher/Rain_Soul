@@ -16,10 +16,8 @@ CREATE INDEX IF NOT EXISTS mind_map_edge_scope ON mind_map_edge(scope_id);
 
 type NodeRow = Omit<MindMapNode, 'readOnly' | 'deletedAt'> & { readOnly: number; deletedAt: string | null; sortOrder: number };
 
-export function initializeMindMapSchema(db: Database.Database, scopeId: string, outlineRows: Array<{ id: string; parentId: string | null; title: string; summary: string; sortOrder: number; deletedAt: string | null }> = []) {
+export function initializeMindMapSchema(db: Database.Database, scopeId: string) {
   db.exec(mindMapSchema);
-  const insert = db.prepare('INSERT OR IGNORE INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,?,?,?,?,?,?,?)');
-  for (const row of outlineRows) insert.run(row.id, scopeId, row.parentId, row.title, row.summary, null, 0, row.sortOrder, row.deletedAt);
   db.prepare('INSERT OR IGNORE INTO mind_map_viewport(scope_id,x,y,zoom) VALUES(?,?,?,?)').run(scopeId, 0, 0, 1);
 }
 
@@ -41,8 +39,12 @@ function nextOrder(db: Database.Database, scopeId: string, parentId: string | nu
 }
 
 export function readMindMap(db: Database.Database, scopeId: string) {
-  initializeMindMapSchema(db, scopeId, db.prepare('SELECT id,parent_id AS parentId,title,summary,sort_order AS sortOrder,deleted_at AS deletedAt FROM outline_node ORDER BY sort_order,id').all() as { id: string; parentId: string | null; title: string; summary: string; sortOrder: number; deletedAt: string | null }[]);
-  return rows(db, scopeId);
+  const hasTables = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mind_map_node'").get();
+  const stored = hasTables ? rows(db, scopeId) : { nodes: [], edges: [], layouts: [], viewport: { x: 0, y: 0, zoom: 1 } };
+  const outlines = db.prepare('SELECT id,parent_id AS parentId,title,summary,sort_order AS sortOrder,deleted_at AS deletedAt FROM outline_node ORDER BY sort_order,id').all() as { id: string; parentId: string | null; title: string; summary: string; sortOrder: number; deletedAt: string | null }[];
+  const outlineIds = new Set(outlines.map(node => node.id));
+  const projections = outlines.map(node => ({ id: node.id, scopeId, parentId: node.parentId, title: node.title, note: node.summary, referenceEntryId: null, readOnly: false, deletedAt: node.deletedAt }));
+  return { ...stored, nodes: [...projections, ...stored.nodes.filter(node => !outlineIds.has(node.id))] };
 }
 
 export function applyMindMapAsset(db: Database.Database, action: AssetAction, scopeId: string): boolean {
