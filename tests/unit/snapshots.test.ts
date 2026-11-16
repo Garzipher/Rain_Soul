@@ -6,6 +6,12 @@ describe('整部作品快照与无损恢复', () => {
   let fixture: ReturnType<typeof assetFixture>;
   beforeEach(() => { fixture = assetFixture(); initializeSnapshots(fixture.db); });
   afterEach(() => fixture.db.close());
+  it('存在尚不受快照支持的导图数据时拒绝创建快照，避免误以为已经备份', () => {
+    fixture.change({ type: 'createMindMapNode', parentId: null, title: '未归档节点' });
+    expect(() => createSnapshot(fixture.db, '备份')).toThrow(/导图/);
+    expect(listSnapshots(fixture.db)).toHaveLength(0);
+    expect(fixture.state().mindMap?.nodes.some(node => node.title === '未归档节点')).toBe(true);
+  });
   it('只读预览校验摘要与格式并显示原稿规模，不能创建新历史或变更当前稿', () => {
     fixture.change({ type: 'createKnowledge', body: '雨落下来', source: '出处', categoryId: fixture.state().categories[0].id, tagIds: [] });
     fixture.change({ type: 'createForeshadow', name: '雨夜旧钟' });

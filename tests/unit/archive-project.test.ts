@@ -30,6 +30,12 @@ function changed(input: ParsedProjectArchive, callback: (db: Database.Database) 
 }
 
 describe('归档数据库隔离重建', () => {
+  it('存在尚不受归档支持的导图数据时拒绝导出，保留原作品', async () => {
+    const { projects, source, work } = setup();
+    source.prepare('INSERT INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(randomUUID(), work.id, '节点', '笔记');
+    await expect(exportProjectDatabase(projects, work.id, work.revision)).rejects.toThrow(/导图/);
+    expect(source.prepare('SELECT note FROM mind_map_node').get()).toEqual({ note: '笔记' });
+  });
   it.each(['missing', 'deleted', 'nested', 'renamed'])('拒绝损坏的保留未分类：%s，现有项目与历史不变', async mode => {
     const { projects, work } = setup();
     const input = archive(work.id, await exportProjectDatabase(projects, work.id, work.revision));

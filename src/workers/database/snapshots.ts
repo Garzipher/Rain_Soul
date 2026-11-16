@@ -7,6 +7,7 @@ import type { SnapshotSummary, SnapshotPreview } from '../../shared/snapshots';
 import { snapshotManuscript } from './snapshot-export';
 import { sourceAssetTables, legacySourceAssetTables } from './source-schema';
 import { readSourceAssets, validateSourcePayload, normalizeSourceCoordinates } from './source-document';
+import { assertNoUnarchivedMindMap } from './mind-map-db';
 export type { SnapshotSummary } from '../../shared/snapshots';
 
 interface SnapshotRow { id: string; title: string; payload_json: string; payload_hash: string }
@@ -37,6 +38,7 @@ function capture(db: Database.Database): Record<string, unknown[]> {
 }
 
 function createSnapshotRow(db: Database.Database, title: string, kind: 'manual' | 'safety', sourceSnapshotId: string | null): SnapshotSummary {
+  assertNoUnarchivedMindMap(db);
   const id = randomUUID();
   const createdAt = new Date().toISOString();
   const metadata = db.prepare('SELECT revision,deleted_at FROM work_meta').get() as { revision: number; deleted_at: string | null } | undefined;

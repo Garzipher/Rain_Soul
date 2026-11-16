@@ -14,6 +14,7 @@ import { sourceAssetTables, legacySourceAssetTables, sourceSchema as legacySourc
 import { readSourceAssets, normalizeSourceCoordinates } from './source-document';
 import { validateLearningPayload } from './snapshots';
 import { globalKnowledgeOriginSchema } from '../../shared/global-work-copy';
+import { assertNoUnarchivedMindMap } from './mind-map-db';
 
 const oldTables = ['work_meta', 'volume', 'chapter', 'category', 'tag', 'knowledge_entry', 'knowledge_tag', 'knowledge_history', 'outline_node', 'outline_knowledge', 'foreshadow', 'evidence', 'style_profile', 'style_default', 'chapter_style', 'asset_history'] as const;
 const tables = [...oldTables, ...sourceAssetTables];
@@ -205,6 +206,7 @@ export async function exportProjectDatabase(projects: string, workId: string, ex
     source = new Database(file, { readonly: true, fileMustExist: true }); source.pragma('trusted_schema=OFF');
     source.prepare('VACUUM INTO ?').run(join(temporary, 'source.sqlite'));
     copy = new Database(join(temporary, 'source.sqlite'), { readonly: true }); copy.pragma('trusted_schema=OFF');
+    assertNoUnarchivedMindMap(copy);
     if (copy.pragma('user_version', { simple: true }) !== 8) throw new Error('归档 schema 版本不支持。');
     clean = trustedDb(join(temporary, 'portable.sqlite'), true); checkSchema(copy, clean, false);
     const payload = readRows(copy);
