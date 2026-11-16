@@ -9,13 +9,14 @@ import { RepositoryError } from './errors';
 import { recordAssetChanges } from './assets-history';
 import { globalKnowledgeOriginSchema } from '../../shared/global-work-copy';
 import { learningAnnotationPayloadSchema } from '../../shared/source-assets';
+import { applyMindMapAsset, readMindMap } from './mind-map-db';
 
 export function applyAsset(db: Database.Database, input: AssetAction, revision: number): void {
   const parsed = assetActionSchema.safeParse(input);
   if (!parsed.success || !Number.isSafeInteger(revision) || revision < 1) throw new RepositoryError('INVALID_INPUT', '作品资产操作参数无效。');
   const action = parsed.data;
   recordAssetChanges(db, action, revision, 'before');
-  if (!applyPlotAsset(db, action) && !applyKnowledgeAsset(db, action, revision)
+  if (!applyPlotAsset(db, action) && !applyMindMapAsset(db, action, (db.prepare('SELECT id FROM work_meta').get() as { id: string }).id) && !applyKnowledgeAsset(db, action, revision)
     && !applyEvidenceAsset(db, action, revision) && !applyStyleAsset(db, action)) throw new RepositoryError('INVALID_INPUT', '未知作品资产操作。');
   recordAssetChanges(db, action, revision, 'after');
 }
@@ -45,5 +46,6 @@ export function readAssets(db: Database.Database): AssetState {
     styleProfiles: profiles.map(profile => ({ ...profile, payload: JSON.parse(profile.payload) as AssetState['styleProfiles'][number]['payload'] })),
     chapterStyles: db.prepare('SELECT chapter_id AS chapterId,profile_id AS profileId FROM chapter_style').all() as AssetState['chapterStyles'],
     defaultStyleId: (db.prepare('SELECT profile_id AS id FROM style_default WHERE singleton=1').get() as { id: string | null }).id,
+    mindMap: readMindMap(db, (db.prepare('SELECT id FROM work_meta').get() as { id: string }).id),
   };
 }

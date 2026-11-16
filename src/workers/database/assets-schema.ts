@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { mindMapSchema } from './mind-map-db';
 
 export const assetSchema = `
 CREATE TABLE category (id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT REFERENCES category(id), sort_order INTEGER NOT NULL, system_key TEXT UNIQUE, deleted_at TEXT);
@@ -30,6 +31,7 @@ export const defaultCategories = ['未分类', '人物描写', '景物描写', '
 export function initializeAssetsSchema(db: Database.Database): void {
   db.transaction(() => {
     db.exec(assetSchema);
+    db.exec(mindMapSchema);
     const insert = db.prepare('INSERT INTO category VALUES (?, ?, NULL, ?, ?, NULL)');
     for (const [index, name] of defaultCategories.entries()) {
       // ID 仅在作品库作用域内使用；确定性默认字典不会成为全局共享对象。

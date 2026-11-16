@@ -4,6 +4,21 @@ import { assetFixture } from './assets-helper';
 describe('剧情与伏笔正式资产', () => {
   let fixture: ReturnType<typeof assetFixture>;
   beforeEach(() => { fixture = assetFixture(); }); afterEach(() => fixture.db.close());
+  it('作品导图支持多层节点、笔记、布局和关联边，并拒绝循环', () => {
+    let state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '学习主题' });
+    const root = state.mindMap!.nodes.find(node => node.title === '学习主题')!.id;
+    state = fixture.change({ type: 'createMindMapNode', parentId: root, title: '第一章' });
+    const chapter = state.mindMap!.nodes.find(node => node.title === '第一章')!.id;
+    state = fixture.change({ type: 'createMindMapNode', parentId: chapter, title: '内容点' });
+    const point = state.mindMap!.nodes.find(node => node.title === '内容点')!.id;
+    state = fixture.change({ type: 'updateMindMapNote', id: point, note: '正文之外的学习笔记' });
+    state = fixture.change({ type: 'setMindMapLayout', nodeId: point, x: 120, y: 80, collapsed: false });
+    state = fixture.change({ type: 'createMindMapEdge', sourceId: root, targetId: point, label: '关联', controlPoints: [{ x: 12, y: 16 }] });
+    expect(state.mindMap!.nodes.find(node => node.id === point)).toMatchObject({ parentId: chapter, note: '正文之外的学习笔记' });
+    expect(state.mindMap!.layouts).toContainEqual({ nodeId: point, x: 120, y: 80, collapsed: false });
+    expect(state.mindMap!.edges[0]).toMatchObject({ sourceId: root, targetId: point, label: '关联' });
+    expect(() => fixture.change({ type: 'moveMindMapNode', id: root, parentId: point })).toThrow();
+  });
   it('剧情卷章节详细树保持顺序，父级类型不合法不得创建', () => {
     let state = fixture.change({ type: 'createOutline', kind: 'volume', parentId: null, title: '第一卷剧情' });
     const volume = state.outlines[0].id;

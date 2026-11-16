@@ -12,6 +12,7 @@ const style = z.object({ narrativePerson: text, pace: text, prohibited: z.array(
 const knowledge = { body: z.string().refine(value => !!value.trim(), '知识内容不能为空'), source: text, categoryId: id, tagIds: ids,
   learningNotes: z.array(learningAnnotationPayloadSchema).max(100).optional() };
 const evidence = { chapterId: id, paragraphId: nullableId, excerpt: text };
+const point = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 export const assetActionSchema: z.ZodType<AssetAction> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('createOutline'), kind: z.enum(['volume', 'chapter', 'detail']), parentId: nullableId, title: name }).strict(),
   z.object({ type: z.literal('updateOutline'), id, title: name, summary: text, chapterId: nullableId }).strict(),
@@ -37,6 +38,16 @@ export const assetActionSchema: z.ZodType<AssetAction> = z.discriminatedUnion('t
   z.object({ type: z.literal('deleteKnowledge'), id }).strict(),
   z.object({ type: z.literal('publishStyle'), payload: style }).strict(),
   z.object({ type: z.literal('setChapterStyle'), chapterId: id, profileId: nullableId }).strict(),
+  z.object({ type: z.literal('createMindMapNode'), parentId: nullableId, title: name }).strict(),
+  z.object({ type: z.literal('renameMindMapNode'), id, title: name }).strict(),
+  z.object({ type: z.literal('updateMindMapNote'), id, note: text }).strict(),
+  z.object({ type: z.literal('moveMindMapNode'), id, parentId: nullableId }).strict(),
+  z.object({ type: z.literal('setMindMapLayout'), nodeId: id, x: z.number().finite(), y: z.number().finite(), collapsed: z.boolean() }).strict(),
+  z.object({ type: z.literal('setMindMapViewport'), x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().min(0.1).max(4) }).strict(),
+  z.object({ type: z.literal('createMindMapEdge'), sourceId: id, targetId: id, label: text, controlPoints: z.array(point).max(20) }).strict(),
+  z.object({ type: z.literal('updateMindMapEdge'), id, label: text, controlPoints: z.array(point).max(20) }).strict(),
+  z.object({ type: z.literal('deleteMindMapEdge'), id }).strict(),
+  z.object({ type: z.literal('deleteMindMapNode'), id }).strict(),
 ]);
 export const assetRequestSchema: z.ZodType<AssetRequest> = z.object({ workId: id, expectedRevision: z.number().int().positive(), operationId: id, action: assetActionSchema }).strict();
 export const assetQuerySchema: z.ZodType<AssetQuery> = z.object({ text, mode: z.enum(['knowledge', 'all']), categoryId: nullableId.optional(), tagIds: ids.optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional() }).strict();
