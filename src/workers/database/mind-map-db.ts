@@ -74,17 +74,31 @@ export function applyMindMapAsset(db: Database.Database, action: AssetAction, sc
     case 'setMindMapLayout': db.prepare('INSERT INTO mind_map_layout(node_id,x,y,collapsed) VALUES(?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET x=excluded.x,y=excluded.y,collapsed=excluded.collapsed').run(action.nodeId, action.x, action.y, action.collapsed ? 1 : 0); return true;
     case 'setMindMapViewport': db.prepare('INSERT INTO mind_map_viewport(scope_id,x,y,zoom) VALUES(?,?,?,?) ON CONFLICT(scope_id) DO UPDATE SET x=excluded.x,y=excluded.y,zoom=excluded.zoom').run(scopeId, action.x, action.y, action.zoom); return true;
     case 'createMindMapEdge': {
-      if (action.sourceId === action.targetId || !current.nodes.some(node => node.id === action.sourceId) || !current.nodes.some(node => node.id === action.targetId)) throw new RepositoryError('INVALID_INPUT', '导图关联节点无效。');
+      if (action.sourceId === action.targetId || !current.nodes.some(node => node.id === action.sourceId && !node.deletedAt) || !current.nodes.some(node => node.id === action.targetId && !node.deletedAt)) throw new RepositoryError('INVALID_INPUT', '导图关联节点无效。');
       db.prepare('INSERT INTO mind_map_edge(id,scope_id,source_id,target_id,label,control_points_json,deleted_at) VALUES(?,?,?,?,?,?,NULL)').run(randomUUID(), scopeId, action.sourceId, action.targetId, action.label, JSON.stringify(action.controlPoints)); return true;
     }
-    case 'updateMindMapEdge':
-    case 'deleteMindMapEdge':
     case 'deleteMindMapNode': {
+      const root = current.nodes.find(node => node.id === action.id && !node.deletedAt && !node.readOnly);
+      if (!root) throw new RepositoryError('NOT_FOUND', '导图节点不存在、已删除或不可编辑。');
+      const ids = new Set([root.id]);
+      const queue = [root.id];
+      for (let index = 0; index < queue.length; index++) for (const node of current.nodes) {
+        if (!node.deletedAt && node.parentId === queue[index] && !ids.has(node.id)) {
+          if (node.readOnly) throw new RepositoryError('INVALID_INPUT', '子树包含不可删除的节点。');
+          ids.add(node.id); queue.push(node.id);
+        }
+      }
+      const timestamp = new Date().toISOString();
+      const deleteNode = db.prepare('UPDATE mind_map_node SET deleted_at=? WHERE id=? AND scope_id=?');
+      const deleteEdges = db.prepare('UPDATE mind_map_edge SET deleted_at=? WHERE scope_id=? AND deleted_at IS NULL AND (source_id=? OR target_id=?)');
+      for (const id of ids) { deleteNode.run(timestamp, id, scopeId); deleteEdges.run(timestamp, scopeId, id, id); }
+      return true;
+    }
+    case 'updateMindMapEdge':
+    case 'deleteMindMapEdge': {
       const result = action.type === 'updateMindMapEdge'
         ? db.prepare('UPDATE mind_map_edge SET label=?,control_points_json=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.label, JSON.stringify(action.controlPoints), action.id, scopeId)
-        : action.type === 'deleteMindMapEdge'
-          ? db.prepare('UPDATE mind_map_edge SET deleted_at=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(new Date().toISOString(), action.id, scopeId)
-          : db.prepare('UPDATE mind_map_node SET deleted_at=? WHERE id=? AND scope_id=? AND deleted_at IS NULL AND read_only=0').run(new Date().toISOString(), action.id, scopeId);
+        : db.prepare('UPDATE mind_map_edge SET deleted_at=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(new Date().toISOString(), action.id, scopeId);
       if (!result.changes) throw new RepositoryError('NOT_FOUND', '导图对象不存在、已删除或不可编辑。');
       return true;
     }

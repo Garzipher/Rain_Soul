@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { assetFixture } from './assets-helper';
 
 describe('作品导图存储安全', () => {
+  it('删除导图父节点时一并删除子树和涉及子树的关联', () => {
+    const fixture = assetFixture();
+    try {
+      let state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '父节点' });
+      const root = state.mindMap!.nodes.find(node => node.title === '父节点')!.id;
+      state = fixture.change({ type: 'createMindMapNode', parentId: root, title: '子节点' });
+      const child = state.mindMap!.nodes.find(node => node.title === '子节点')!.id;
+      state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '其他节点' });
+      const other = state.mindMap!.nodes.find(node => node.title === '其他节点')!.id;
+      fixture.change({ type: 'createMindMapEdge', sourceId: child, targetId: other, label: '', controlPoints: [] });
+      state = fixture.change({ type: 'deleteMindMapNode', id: root });
+      expect(state.mindMap!.nodes.find(node => node.id === child)?.deletedAt).not.toBeNull();
+      expect(state.mindMap!.edges[0].deletedAt).not.toBeNull();
+      expect(state.mindMap!.nodes.find(node => node.id === other)?.deletedAt).toBeNull();
+      expect(() => fixture.change({ type: 'createMindMapEdge', sourceId: child, targetId: other, label: '', controlPoints: [] })).toThrow();
+    } finally { fixture.db.close(); }
+  });
   it('读取已有剧情时不写入数据库，剧情修改后导图显示最新内容', () => {
     const fixture = assetFixture();
     try {
