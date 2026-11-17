@@ -22,7 +22,7 @@ describe('作品库 schema 3 资产迁移', () => {
   }
   it('v2备份包含WAL最新正文，一次升级全部资产和索引且不重复备份', () => {
     const document = legacyV2(); initializeSchema(db, 'project');
-    expect(db.pragma('user_version', { simple: true })).toBe(8);
+    expect(db.pragma('user_version', { simple: true })).toBe(9);
     expect(searchAssets(db, { text: '灯塔旁', mode: 'all' })).toHaveLength(1);
     const backups = readdirSync(directory).filter(name => name.includes('v2-backup')); expect(backups).toHaveLength(1);
     const backup = new Database(join(directory, backups[0]), { readonly: true });
@@ -35,6 +35,27 @@ describe('作品库 schema 3 资产迁移', () => {
     expect(() => initializeSchema(db, 'project')).toThrow();
     expect(db.pragma('user_version', { simple: true })).toBe(0);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('work_meta','chapter','volume','operation_log')").all()).toEqual([]);
+  });
+  it('v8升级保留已有导图和正文，生成可恢复备份且不重复迁移', () => {
+    initializeSchema(db, 'project');
+    const workId = randomUUID(), nodeId = randomUUID();
+    db.prepare('INSERT INTO work_meta VALUES(?,?,1,?,NULL)').run(workId, '旧作品', new Date().toISOString());
+    db.prepare('INSERT INTO mind_map_node VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(nodeId, workId, '主题', '笔记');
+    db.pragma('user_version=8');
+    initializeSchema(db, 'project');
+    expect(db.pragma('user_version', { simple: true })).toBe(9);
+    expect(db.prepare('SELECT title,note FROM mind_map_node WHERE id=?').get(nodeId)).toEqual({ title: '主题', note: '笔记' });
+    expect(readdirSync(directory).filter(name => name.includes('v8-backup'))).toHaveLength(1);
+    initializeSchema(db, 'project');
+    expect(readdirSync(directory).filter(name => name.includes('v8-backup'))).toHaveLength(1);
+  });
+  it('v8导图表结构损坏时拒绝升级并保留原库与备份', () => {
+    initializeSchema(db, 'project');
+    db.exec('DROP TABLE mind_map_edge; CREATE TABLE mind_map_edge(id TEXT);');
+    db.pragma('user_version=8');
+    expect(() => initializeSchema(db, 'project')).toThrowError(expect.objectContaining({ code: 'MIGRATION_FAILED' }));
+    expect(db.pragma('user_version', { simple: true })).toBe(8);
+    expect(readdirSync(directory).filter(name => name.includes('v8-backup'))).toHaveLength(1);
   });
   it('v2资产DDL失败保留旧正文及升级前备份，schema和user_version回滚', () => {
     legacyV2(); db.exec('CREATE TABLE category(id TEXT)');

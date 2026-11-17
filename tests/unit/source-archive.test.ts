@@ -21,7 +21,7 @@ function setup() {
   const projects = join(dir, 'Projects'), db = new Database(join(projects, work.id, 'project.sqlite')); dbs.push(db); db.pragma('foreign_keys=ON');
   return { dir, db, work, projects };
 }
-function archive(workId: string, bytes: Buffer, version = 8): ParsedProjectArchive { return { manifest: { formatVersion: 1, schemaVersion: version, projectId: workId, databaseSha256: hash(bytes) }, database: bytes }; }
+function archive(workId: string, bytes: Buffer, version = 9): ParsedProjectArchive { return { manifest: { formatVersion: 1, schemaVersion: version, projectId: workId, databaseSha256: hash(bytes) }, database: bytes }; }
 function mutate(bytes: Buffer, callback: (db: Database.Database) => void): Buffer {
   const dir = mkdtempSync(join(tmpdir(), 'rainsoul-source-portable-')); dirs.push(dir); const path = join(dir, 'input.sqlite'); writeFileSync(path, bytes);
   const db = new Database(path); try { callback(db); } finally { db.close(); } return readFileSync(path);
@@ -57,11 +57,12 @@ it.each([4, 5] as const)('旧v%s便携归档带payload1可导入v8并恢复后�
     }
     for (const table of [...sourceAssetTables].reverse()) portable.exec(`DROP TABLE ${table}`);
     if (version === 4) portable.exec('DROP TABLE conversation_message; DROP TABLE conversation;');
+    for (const table of ['mind_map_edge', 'mind_map_layout', 'mind_map_viewport', 'mind_map_node']) portable.exec(`DROP TABLE ${table}`);
     portable.pragma(`user_version=${version}`);
   });
   const id = randomUUID(); importArchivedProject(projects, archive(work.id, bytes, version), id);
   const imported = new Database(join(projects, id, 'project.sqlite')); dbs.push(imported); imported.pragma('foreign_keys=ON');
-  expect(imported.pragma('user_version', { simple: true })).toBe(8);
+  expect(imported.pragma('user_version', { simple: true })).toBe(9);
   expect(restoreSnapshot(imported, snapshot.id, 1).restored.schemaVersion).toBe(3);
   expect(readSourceAssets(imported).documents).toEqual([]);
   const secondId = randomUUID(); importArchivedProject(projects, archive(id, await exportProjectDatabase(projects, id, 2)), secondId);
@@ -87,6 +88,7 @@ it.each([6, 7] as const)('旧v%s归档与payload2兼容导入，来源保持未�
     }
     portable.exec('DROP TABLE source_capture');
     if (version === 6) portable.exec('ALTER TABLE source_segment DROP COLUMN paragraph_index; ALTER TABLE source_segment DROP COLUMN chapter_index;');
+    for (const table of ['mind_map_edge', 'mind_map_layout', 'mind_map_viewport', 'mind_map_node']) portable.exec(`DROP TABLE ${table}`);
     portable.pragma(`user_version=${version}`);
   });
   const id = randomUUID(); importArchivedProject(projects, archive(work.id, bytes, version), id);
@@ -95,7 +97,7 @@ it.each([6, 7] as const)('旧v%s归档与payload2兼容导入，来源保持未�
   expect(restored.documents[0].capture).toBeUndefined();
   const legacy = imported.prepare('SELECT schema_version,payload_json FROM snapshot WHERE id=?').get(snapshot.id) as { schema_version: number; payload_json: string };
   expect(legacy.schema_version).toBe(2); expect(Object.hasOwn(JSON.parse(legacy.payload_json), 'source_capture')).toBe(false);
-  expect(imported.pragma('user_version', { simple: true })).toBe(8);
+  expect(imported.pragma('user_version', { simple: true })).toBe(9);
   restoreSnapshot(imported, snapshot.id, 1); expect(readSourceAssets(imported)).toEqual(restored);
   importArchivedProject(projects, archive(id, await exportProjectDatabase(projects, id, 2)), randomUUID());
 });

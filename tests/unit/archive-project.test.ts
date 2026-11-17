@@ -21,7 +21,7 @@ function setup() {
   source.prepare('UPDATE chapter SET document_json=?,word_count=6').run(JSON.stringify(document));
   return { directory, projects, source, work, document };
 }
-const archive = (workId: string, database: Buffer): ParsedProjectArchive => ({ manifest: { formatVersion: 1, projectId: workId, schemaVersion: 8, databaseSha256: sha(database) }, database });
+const archive = (workId: string, database: Buffer): ParsedProjectArchive => ({ manifest: { formatVersion: 1, projectId: workId, schemaVersion: 9, databaseSha256: sha(database) }, database });
 function changed(input: ParsedProjectArchive, callback: (db: Database.Database) => void): ParsedProjectArchive {
   const directory = mkdtempSync(join(tmpdir(), 'rainsoul-archive-change-')); directories.push(directory);
   const path = join(directory, 'source.sqlite'); writeFileSync(path, input.database);
@@ -42,11 +42,38 @@ describe('归档数据库隔离重建', () => {
     restoreSnapshot(imported, snapshot.id, 1);
     expect(imported.prepare('SELECT title,note,scope_id FROM mind_map_node').get()).toEqual({ title: '主题', note: '笔记', scope_id: id });
   });
-  it('存在尚不受归档支持的导图数据时拒绝导出，保留原作品', async () => {
+  it('作品归档往返保留导图数据和历史快照', async () => {
     const { projects, source, work } = setup();
-    source.prepare('INSERT INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(randomUUID(), work.id, '节点', '笔记');
-    await expect(exportProjectDatabase(projects, work.id, work.revision)).rejects.toThrow(/导图/);
-    expect(source.prepare('SELECT note FROM mind_map_node').get()).toEqual({ note: '笔记' });
+    const root = randomUUID(), child = randomUUID(), edge = randomUUID();
+    source.prepare('INSERT INTO mind_map_node VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(root, work.id, '主题', '笔记');
+    source.prepare('INSERT INTO mind_map_node VALUES(?,?,?,?,?,NULL,0,0,NULL)').run(child, work.id, root, '内容点', '正文');
+    source.prepare('INSERT INTO mind_map_layout VALUES(?,?,?,?)').run(child, 120, 80, 1);
+    source.prepare('INSERT INTO mind_map_viewport VALUES(?,?,?,?)').run(work.id, 10, 20, 1.5);
+    source.prepare('INSERT INTO mind_map_edge VALUES(?,?,?,?,?,?,NULL)').run(edge, work.id, root, child, '关联', '[{"x":1,"y":2}]');
+    const snapshot = createSnapshot(source, '导图快照');
+    const id = importArchivedProject(projects, archive(work.id, await exportProjectDatabase(projects, work.id, work.revision)), randomUUID());
+    const imported = new Database(join(projects, id, 'project.sqlite')); databases.push(imported);
+    expect(imported.prepare('SELECT parent_id,note,scope_id FROM mind_map_node WHERE id=?').get(child)).toEqual({ parent_id: root, note: '正文', scope_id: id });
+    expect(imported.prepare('SELECT * FROM mind_map_layout').get()).toEqual({ node_id: child, x: 120, y: 80, collapsed: 1 });
+    expect(imported.prepare('SELECT * FROM mind_map_viewport').get()).toEqual({ scope_id: id, x: 10, y: 20, zoom: 1.5 });
+    expect(imported.prepare('SELECT source_id,target_id,control_points_json FROM mind_map_edge').get()).toEqual({ source_id: root, target_id: child, control_points_json: '[{"x":1,"y":2}]' });
+    imported.prepare('UPDATE mind_map_node SET note=? WHERE id=?').run('修改', child);
+    restoreSnapshot(imported, snapshot.id, 1);
+    expect(imported.prepare('SELECT note FROM mind_map_node WHERE id=?').get(child)).toEqual({ note: '正文' });
+    expect(imported.pragma('foreign_key_check')).toEqual([]);
+  });
+  it('拒绝成环、跨作用域或损坏关联的导图归档，且不创建作品', async () => {
+    const { projects, source, work } = setup(), first = randomUUID(), second = randomUUID();
+    source.prepare('INSERT INTO mind_map_node VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(first, work.id, '主题', '');
+    source.prepare('INSERT INTO mind_map_node VALUES(?,?,?,?,?,NULL,0,0,NULL)').run(second, work.id, first, '子节点', '');
+    source.prepare('INSERT INTO mind_map_edge VALUES(?,?,?,?,?,?,NULL)').run(randomUUID(), work.id, first, second, '关联', '[]');
+    const input = archive(work.id, await exportProjectDatabase(projects, work.id, 1));
+    for (const invalid of [
+      changed(input, db => db.prepare('UPDATE mind_map_node SET parent_id=? WHERE id=?').run(second, first)),
+      changed(input, db => db.prepare('UPDATE mind_map_node SET scope_id=? WHERE id=?').run(randomUUID(), first)),
+      changed(input, db => db.prepare("UPDATE mind_map_edge SET control_points_json='无效'").run()),
+    ]) expect(() => importArchivedProject(projects, invalid, randomUUID())).toThrow();
+    expect(readdirSync(projects)).toEqual([work.id]);
   });
   it.each(['missing', 'deleted', 'nested', 'renamed'])('拒绝损坏的保留未分类：%s，现有项目与历史不变', async mode => {
     const { projects, work } = setup();

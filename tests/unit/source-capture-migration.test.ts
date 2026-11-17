@@ -29,12 +29,12 @@ function legacyV7() {
 
 it('新作品版本8包含捕获关系', () => {
   const db = new Database(':memory:'); databases.push(db); initializeSchema(db, 'project');
-  expect(db.pragma('user_version', { simple: true })).toBe(8);
+  expect(db.pragma('user_version', { simple: true })).toBe(9);
   expect(db.prepare("SELECT name FROM sqlite_master WHERE name='source_capture'").get()).toEqual({ name: 'source_capture' });
 });
 it('v7升级仅备份一次并保留旧来源全部内容', () => {
   const { db, directory, source } = legacyV7(); initializeSchema(db, 'project');
-  expect(db.pragma('user_version', { simple: true })).toBe(8);
+  expect(db.pragma('user_version', { simple: true })).toBe(9);
   expect(readSourceAssets(db).documents).toEqual([source]);
   expect(db.prepare('SELECT * FROM source_capture').all()).toEqual([]);
   initializeSchema(db, 'project'); expect(readdirSync(directory).filter(name => name.includes('v7-backup'))).toHaveLength(1);

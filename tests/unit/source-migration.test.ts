@@ -24,7 +24,7 @@ export function legacySourceFixture(version: 4 | 5) {
 it.each([4, 5] as const)('v%s升级保留原payload1哈希，恢复生成payload3并只备份一次', version => {
   const { db, directory, snapshot } = legacySourceFixture(version);
   const original = db.prepare('SELECT payload_hash FROM snapshot WHERE id=?').get(snapshot.id);
-  initializeSchema(db, 'project'); expect(db.pragma('user_version', { simple: true })).toBe(8);
+  initializeSchema(db, 'project'); expect(db.pragma('user_version', { simple: true })).toBe(9);
   expect(readSourceAssets(db)).toEqual({ documents: [], links: [], annotations: [] });
   const backups = readdirSync(directory).filter(name => name.includes(`v${version}-backup`)); expect(backups).toHaveLength(1);
   const restored = restoreSnapshot(db, snapshot.id, 1); expect(restored.restored.schemaVersion).toBe(3);
@@ -81,7 +81,7 @@ function legacyV6() {
 it('v6坐标升级备份一次，原来源及旧payload2hash保留，恢复时只补空坐标', () => {
   const { db, directory, source, snapshot } = legacyV6();
   const original = db.prepare('SELECT payload_hash FROM snapshot WHERE id=?').get(snapshot.id);
-  initializeSchema(db, 'project'); expect(db.pragma('user_version', { simple: true })).toBe(8);
+  initializeSchema(db, 'project'); expect(db.pragma('user_version', { simple: true })).toBe(9);
   expect(readSourceAssets(db).documents).toEqual([source]);
   expect(db.prepare('SELECT chapter_index,paragraph_index FROM source_segment').get()).toEqual({ chapter_index: null, paragraph_index: null });
   expect(db.prepare('SELECT payload_hash FROM snapshot WHERE id=?').get(snapshot.id)).toEqual(original);

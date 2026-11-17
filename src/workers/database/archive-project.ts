@@ -12,9 +12,8 @@ import { readAssets } from './assets';
 import { rebuildAssetSearch } from './assets-search';
 import { sourceAssetTables, legacySourceAssetTables, sourceSchema as legacySourceSchema } from './source-schema';
 import { readSourceAssets, normalizeSourceCoordinates } from './source-document';
-import { readCompatiblePayload, validateLearningPayload } from './snapshots';
+import { readCompatiblePayload, validateLearningPayload, validatePayload } from './snapshots';
 import { globalKnowledgeOriginSchema } from '../../shared/global-work-copy';
-import { assertNoUnarchivedMindMap } from './mind-map-db';
 
 const oldTables = ['work_meta', 'volume', 'chapter', 'category', 'tag', 'knowledge_entry', 'knowledge_tag', 'knowledge_history', 'outline_node', 'outline_knowledge', 'foreshadow', 'evidence', 'style_profile', 'style_default', 'chapter_style', 'asset_history'] as const;
 const tables = [...oldTables, ...sourceAssetTables];
@@ -34,11 +33,13 @@ function safePath(path: string) {
   let current = resolve(path);
   while (true) { if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('归档路径不允许符号链接。'); const parent = dirname(current); if (parent === current) break; current = parent; }
 }
-function trustedDb(path = ':memory:', portable = false, schemaVersion = 8): Database.Database {
+function trustedDb(path = ':memory:', portable = false, schemaVersion = 9): Database.Database {
   const db = new Database(path);
   try {
     initializeSchema(db, 'project');
     if (portable) db.exec('DROP TRIGGER search_insert; DROP TRIGGER search_delete; DROP TRIGGER search_update; DROP TABLE search_fts; DROP TABLE search_document; DROP TABLE operation_log; DROP TABLE conversation_operation;');
+    if (schemaVersion < 8) { for (const table of [...mindMapTables].reverse()) db.exec(`DROP TABLE ${table}`); }
+    if (schemaVersion < 9) db.pragma(`user_version=${schemaVersion}`);
     if (schemaVersion < 6) { for (const table of [...sourceAssetTables].reverse()) db.exec(`DROP TABLE ${table}`); db.pragma(`user_version=${schemaVersion}`); }
     if (schemaVersion === 6) { for (const table of [...sourceAssetTables].reverse()) db.exec(`DROP TABLE ${table}`); db.exec(legacySourceSchema); db.pragma('user_version=6'); }
     if (schemaVersion === 7) { db.exec('DROP TABLE source_capture'); db.pragma('user_version=7'); }
@@ -52,7 +53,7 @@ function checkSchema(source: Database.Database, reference: Database.Database, po
   const expected = new Map(schema(reference).map(row => [row.name, row]));
   const rows = schema(source);
   if (portable && rows.some(row => !expected.has(row.name) || row.type !== expected.get(row.name)!.type || normalize(row.sql) !== normalize(expected.get(row.name)!.sql))) throw new Error('归档 schema 包含未知结构、触发器或视图。');
-  for (const table of [...tables.filter(table => expected.has(table)), 'snapshot', ...conversationTables.filter(table => expected.has(table))]) {
+  for (const table of [...tables.filter(table => expected.has(table)), ...mindMapTables.filter(table => expected.has(table)), 'snapshot', ...conversationTables.filter(table => expected.has(table))]) {
     const row = rows.find(item => item.name === table);
     if (!row || row.type !== 'table' || /CREATE\s+VIRTUAL/i.test(row.sql ?? '')) throw new Error('归档业务表结构缺失或不安全。');
     const wanted = columns(reference, table), actual = columns(source, table);
@@ -82,6 +83,7 @@ function checkGraph(db: Database.Database, projectId: string) {
   assertIntegrity(db);
   const metadata = db.prepare('SELECT * FROM work_meta').all() as Row[];
   if (metadata.length !== 1 || metadata[0].id !== projectId || metadata[0].deleted_at !== null) throw new Error('归档作品身份无效。');
+  validatePayload(db, readRows(db), 4);
   const paragraphs = new Set<string>(), bookmarks = new Set<string>();
   const assets = readAssets(db);
   readSourceAssets(db);
@@ -125,13 +127,14 @@ function checkGraph(db: Database.Database, projectId: string) {
     if (row.entity_kind === 'chapter') validateDocument(JSON.parse(payload.document_json as string));
   }
 }
-function readRows(db: Database.Database): Payload { return Object.fromEntries(tables.map(table => [table,
+function readRows(db: Database.Database): Payload { return Object.fromEntries([...tables, ...mindMapTables].map(table => [table,
   db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) ? db.prepare(`SELECT * FROM ${table}`).all() as Row[] : []])); }
 function insertRows(db: Database.Database, payload: Payload) {
-  if (Object.keys(payload).length !== tables.length || tables.some(table => !Array.isArray(payload[table]))) throw new Error('归档正文/快照表集合无效。');
+  const names = [...tables, ...mindMapTables];
+  if (Object.keys(payload).length !== names.length || names.some(table => !Array.isArray(payload[table]))) throw new Error('归档正文/快照表集合无效。');
   db.pragma('defer_foreign_keys=ON');
-  for (const table of [...tables].reverse()) db.exec(`DELETE FROM ${table}`);
-  for (const table of tables) {
+  for (const table of [...names].reverse()) db.exec(`DELETE FROM ${table}`);
+  for (const table of names) {
     const fields = columns(db, table).map(column => column.name);
     const insert = db.prepare(`INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`);
     for (const row of payload[table]) { checkRow(db, table, row); insert.run(...fields.map(field => row[field])); }
@@ -164,7 +167,7 @@ function copySnapshots(source: Database.Database, target: Database.Database, old
     if (row.schema_version === 2) normalizeSourceCoordinates(payload);
     const check = trustedDb();
     try { check.transaction(() => {
-      const basePayload = Object.fromEntries(tables.map(table => [table, payload[table]]));
+      const basePayload = Object.fromEntries([...tables, ...mindMapTables].map(table => [table, payload[table] ?? []]));
       insertRows(check, basePayload); checkGraph(check, oldId);
       if (row.schema_version === 4) readCompatiblePayload(check, { id: String(row.id), title: String(row.title), payload_json: String(row.payload_json), payload_hash: String(row.payload_hash), schema_version: 4 });
     })(); }
@@ -212,8 +215,7 @@ export async function exportProjectDatabase(projects: string, workId: string, ex
     source = new Database(file, { readonly: true, fileMustExist: true }); source.pragma('trusted_schema=OFF');
     source.prepare('VACUUM INTO ?').run(join(temporary, 'source.sqlite'));
     copy = new Database(join(temporary, 'source.sqlite'), { readonly: true }); copy.pragma('trusted_schema=OFF');
-    assertNoUnarchivedMindMap(copy);
-    if (copy.pragma('user_version', { simple: true }) !== 8) throw new Error('归档 schema 版本不支持。');
+    if (copy.pragma('user_version', { simple: true }) !== 9) throw new Error('归档 schema 版本不支持。');
     clean = trustedDb(join(temporary, 'portable.sqlite'), true); checkSchema(copy, clean, false);
     const payload = readRows(copy);
     if (payload.work_meta.length !== 1 || payload.work_meta[0].revision !== expectedRevision) throw new Error('作品版本已变化。');
@@ -227,7 +229,7 @@ export async function exportProjectDatabase(projects: string, workId: string, ex
 /** 校验后写全新暂存库，原作品不覆盖；operationId兼任新作品ID和重放键。 */
 export function importArchivedProject(projects: string, input: ParsedProjectArchive, operationId: string): string {
   const id = uuid(operationId), manifest = archiveManifestSchema.parse(input.manifest);
-  if (![4, 5, 6, 7, 8].includes(manifest.schemaVersion) || input.database.length > 256 * 1024 * 1024 || hash(input.database) !== manifest.databaseSha256) throw new Error('归档 hash 或 schema 版本无效。');
+  if (![4, 5, 6, 7, 8, 9].includes(manifest.schemaVersion) || input.database.length > 256 * 1024 * 1024 || hash(input.database) !== manifest.databaseSha256) throw new Error('归档 hash 或 schema 版本无效。');
   const receiptHash = hash(JSON.stringify(manifest));
   const destination = join(projects, id); safePath(destination);
   if (existsSync(destination)) {
@@ -247,7 +249,9 @@ export function importArchivedProject(projects: string, input: ParsedProjectArch
     writeFileSync(join(staging, 'incoming.sqlite'), input.database, { flag: 'wx' });
     source = new Database(join(staging, 'incoming.sqlite'), { readonly: true, fileMustExist: true }); source.pragma('trusted_schema=OFF'); source.pragma('query_only=ON');
     if (source.pragma('user_version', { simple: true }) !== manifest.schemaVersion) throw new Error('归档 schema 与清单不一致。');
-    reference = trustedDb(':memory:', true, manifest.schemaVersion); checkSchema(source, reference, true); assertIntegrity(source);
+    reference = trustedDb(':memory:', true, manifest.schemaVersion);
+    if (manifest.schemaVersion === 8 && !source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mind_map_node'").get()) for (const table of [...mindMapTables].reverse()) reference.exec(`DROP TABLE ${table}`);
+    checkSchema(source, reference, true); assertIntegrity(source);
     target = trustedDb(join(staging, 'project.sqlite'));
     const payload = readRows(source);
     if (manifest.schemaVersion === 6) normalizeSourceCoordinates(payload);
@@ -255,7 +259,9 @@ export function importArchivedProject(projects: string, input: ParsedProjectArch
     const identities: SourceIdentityMap = new Map();
     db.transaction(() => {
       insertRows(db, payload); checkGraph(db, manifest.projectId);
-      remapSources(payload, identities); insertRows(db, payload);
+      remapSources(payload, identities);
+      for (const table of ['mind_map_node', 'mind_map_edge', 'mind_map_viewport']) for (const item of payload[table]) item.scope_id = id;
+      insertRows(db, payload);
       db.prepare('UPDATE work_meta SET id=?').run(id);
       copySnapshots(source!, db, manifest.projectId, id, identities);
       copyConversations(source!, db, manifest.schemaVersion);

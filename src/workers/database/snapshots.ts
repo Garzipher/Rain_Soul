@@ -79,7 +79,7 @@ export function listSnapshots(db: Database.Database): SnapshotSummary[] {
   return db.prepare('SELECT id,title,kind,created_at AS createdAt,source_snapshot_id AS sourceSnapshotId,source_revision AS sourceRevision,schema_version AS schemaVersion FROM snapshot ORDER BY created_at DESC,id DESC').all() as SnapshotSummary[];
 }
 
-function validatePayload(db: Database.Database, payload: Record<string, unknown>, version: number) {
+export function validatePayload(db: Database.Database, payload: Record<string, unknown>, version: number) {
   const names = [...tables, ...learningTables.filter(table => Object.hasOwn(payload ?? {}, table)), ...(version === 4 || version === 3 ? sourceAssetTables : version === 2 ? legacySourceAssetTables : []), ...(version === 4 ? mindMapTables : [])];
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== names.length) throw new Error('快照内容校验失败。');
   for (const table of names) {

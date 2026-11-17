@@ -84,7 +84,7 @@ export class WorkRepository {
     const db = new Database(file, { fileMustExist: true });
     try {
       const version = db.pragma('user_version', { simple: true });
-      if (version === 1 || version === 2 || version === 3 || version === 4 || version === 5 || version === 6) this.checkMetadata(db, id);
+      if (typeof version === 'number' && version >= 1 && version <= 8) this.checkMetadata(db, id);
       initializeSchema(db, 'project');
       this.checkMetadata(db, id);
     } catch (error) { db.close(); throw error; }

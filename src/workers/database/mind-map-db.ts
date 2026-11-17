@@ -14,16 +14,6 @@ CREATE INDEX IF NOT EXISTS mind_map_node_scope ON mind_map_node(scope_id,parent_
 CREATE INDEX IF NOT EXISTS mind_map_edge_scope ON mind_map_edge(scope_id);
 `;
 
-/** 在快照和归档支持导图前，禁止生成会遗漏用户数据的备份。 */
-export function assertNoUnarchivedMindMap(db: Database.Database): void {
-  for (const table of ['mind_map_node', 'mind_map_edge', 'mind_map_layout', 'mind_map_viewport']) {
-    const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
-    if (exists && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) {
-      throw new Error('当前版本的快照和作品归档尚不支持导图数据，未生成不完整备份。请保留原作品并等待兼容更新。');
-    }
-  }
-}
-
 type NodeRow = Omit<MindMapNode, 'readOnly' | 'deletedAt'> & { readOnly: number; deletedAt: string | null; sortOrder: number };
 
 export function initializeMindMapSchema(db: Database.Database, scopeId: string) {
