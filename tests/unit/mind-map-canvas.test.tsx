@@ -22,6 +22,23 @@ describe('思维导图画布', () => {
     expect(parseFloat(childButton.style.left)).toBeGreaterThan(parseFloat(rootButton.style.left));
     expect(container.querySelectorAll('.mind-map-hierarchy')).toHaveLength(1);
   });
+  it('选择两个节点并保存关联箭头', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={{ ...state, edges: [] }} onAction={onAction} />);
+    fireEvent.click(screen.getByRole('button', { name: '选择导图节点：主题' }));
+    fireEvent.click(screen.getByRole('button', { name: '设为关联起点' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择导图节点：笔记点' }));
+    fireEvent.click(screen.getByRole('button', { name: '设为关联终点' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '关联名称' }), { target: { value: '伏笔关联' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存关联' }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'createMindMapEdge', sourceId: state.nodes[0].id, targetId: state.nodes[1].id, label: '伏笔关联', controlPoints: [] }));
+  });
+  it('已有关联提供删除操作', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    fireEvent.click(screen.getByRole('button', { name: '删除关联：关联' }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'deleteMindMapEdge', id: state.edges[0].id }));
+  });
   it('显示节点和关联边，选中用户节点可保存笔记', async () => {
     const onAction = vi.fn(async () => true);
     render(<MindMapCanvas state={state} onAction={onAction} editableProjectionIds={[state.nodes[0].id]} />);

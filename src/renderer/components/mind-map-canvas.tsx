@@ -37,6 +37,9 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
   const [dirty, setDirty] = useState(false);
   const [title, setTitle] = useState('');
   const [titleDirty, setTitleDirty] = useState(false);
+  const [edgeSource, setEdgeSource] = useState<string | null>(null);
+  const [edgeTarget, setEdgeTarget] = useState<string | null>(null);
+  const [edgeLabel, setEdgeLabel] = useState('');
   const [error, setError] = useState('');
   const [viewport, setViewport] = useState(state.viewport);
   const [moving, setMoving] = useState<{ id: string; left: number; top: number } | null>(null);
@@ -97,6 +100,12 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
     try { if (await onAction({ type: 'renameMindMapNode', id: selected.id, title: title.trim() })) setTitleDirty(false); }
     catch (reason) { setError(reason instanceof Error ? reason.message : '节点标题保存失败，输入已保留。'); }
   }
+  async function saveEdge() {
+    if (!edgeSource || !edgeTarget || edgeSource === edgeTarget || !edgeLabel.trim()) return;
+    setError('');
+    try { if (await onAction({ type: 'createMindMapEdge', sourceId: edgeSource, targetId: edgeTarget, label: edgeLabel.trim(), controlPoints: [] })) { setEdgeSource(null); setEdgeTarget(null); setEdgeLabel(''); } }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '关联保存失败，输入已保留。'); }
+  }
   function selectNode(id: string) {
     if (dirty || titleDirty) { setError('请先保存或放弃当前更改。'); return; }
     const next = nodes.find(node => node.id === id);
@@ -110,6 +119,8 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
       <button type="button" className="secondary" title="放大画布" aria-label="放大画布" disabled={busy || viewport.zoom >= 4} onClick={() => void saveView({ ...viewport, zoom: Math.min(4, Math.round((viewport.zoom + 0.2) * 10) / 10) })}>+</button>
       <button type="button" className="secondary" disabled={busy || !editable || !dirty} onClick={() => void saveNote()}>保存笔记</button>
       <button type="button" className="secondary" disabled={busy || !dirty} onClick={() => { setNote(selected?.note ?? ''); setDirty(false); setError(''); }}>放弃笔记</button>
+      <button type="button" className={`secondary${edgeSource === selected?.id ? ' active' : ''}`} disabled={busy || !selected} onClick={() => setEdgeSource(selected?.id ?? null)}>设为关联起点</button>
+      <button type="button" className={`secondary${edgeTarget === selected?.id ? ' active' : ''}`} disabled={busy || !selected} onClick={() => setEdgeTarget(selected?.id ?? null)}>设为关联终点</button>
     </div>
     {error && <p className="mind-map-error" role="alert">{error}</p>}
     <div className="mind-map-stage" role="application" aria-label="导图画布" onMouseDown={event => startDrag(event)}>
@@ -123,7 +134,7 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
         {state.edges.filter(edge => !edge.deletedAt).map(edge => {
           const source = positions.get(edge.sourceId), target = positions.get(edge.targetId);
           if (!source || !target) return null;
-          return <line key={edge.id} x1={source.left + 76} y1={source.top + 28} x2={target.left + 76} y2={target.top + 28} />;
+          return <line key={edge.id} className="mind-map-relation" x1={source.left + 76} y1={source.top + 28} x2={target.left + 76} y2={target.top + 28} />;
         })}
       </svg>
       {nodes.map(node => {
@@ -132,6 +143,8 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
       })}
       </div>
     </div>
+    {edgeSource && edgeTarget && <form className="mind-map-edge-form" onSubmit={event => { event.preventDefault(); void saveEdge(); }}><label>关联名称<input aria-label="关联名称" value={edgeLabel} onChange={event => setEdgeLabel(event.target.value)} disabled={busy} /></label><button type="submit" className="secondary" disabled={busy || !edgeLabel.trim() || edgeSource === edgeTarget}>保存关联</button><button type="button" className="secondary" disabled={busy} onClick={() => { setEdgeSource(null); setEdgeTarget(null); setEdgeLabel(''); }}>取消关联</button></form>}
     {selected && <aside className="mind-map-note" aria-label="节点笔记"><label>节点标题<input aria-label="节点标题" value={titleDirty ? title : selected.title} disabled={busy || !editable} onChange={event => { setTitle(event.target.value); setTitleDirty(true); }} /></label><button type="button" className="secondary" disabled={busy || !editable || !titleDirty || !title.trim()} onClick={() => void saveTitle()}>保存标题</button><button type="button" className="secondary" disabled={busy || !titleDirty} onClick={() => { setTitleDirty(false); setError(''); }}>放弃标题</button><p>{editableProjectionIds.includes(selected.id) ? '剧情摘要' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || !editable} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
+    {state.edges.filter(edge => !edge.deletedAt).map(edge => <button key={`delete-${edge.id}`} type="button" className="mind-map-edge-delete" aria-label={`删除关联：${edge.label || '未命名'}`} disabled={busy} onClick={() => void onAction({ type: 'deleteMindMapEdge', id: edge.id })}>删除关联：{edge.label || '未命名'}</button>)}
   </section>;
 }
