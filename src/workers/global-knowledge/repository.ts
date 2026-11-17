@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { globalExtractionCommitSchema, globalFreezeRequestSchema, globalKnowledgeMutationSchema, globalKnowledgeQuerySchema, globalUsageSchema } from '../../shared/global-knowledge-schema';
-import type { GlobalExtractionCommit, GlobalKnowledgeFrozen, GlobalKnowledgeMutation, GlobalKnowledgePage, GlobalKnowledgeQuery } from '../../shared/global-knowledge';
+import type { GlobalExtractionCommit, GlobalKnowledgeFrozen, GlobalKnowledgeMutation, GlobalKnowledgePage, GlobalKnowledgeQuery, GlobalTopicMapMutation } from '../../shared/global-knowledge';
 import { openGlobalDatabase } from './migration';
 import { digest, fail, readAnnotations, readCategories, readEntries, readSources, readTags } from './records';
 import { applyGlobalAction } from './mutations';
@@ -8,6 +8,8 @@ import { ingestGlobalExtraction } from './extraction';
 import { filterGlobalEntries } from './search';
 import { exportGlobalData, importGlobalData } from './archive';
 import { globalKnowledgeArchiveDataSchema, type GlobalKnowledgeArchiveData } from '../../shared/global-knowledge-archive';
+import { globalTopicMapMutationSchema } from '../../shared/global-knowledge-schema';
+import { applyTopicMapAction, readTopicMap } from './topic-map';
 
 export class GlobalKnowledgeRepository {
   constructor(private readonly db: Database.Database) {}
@@ -78,6 +80,21 @@ export class GlobalKnowledgeRepository {
       }
       this.db.prepare('INSERT INTO global_operation VALUES(?,?,?)').run(request.operationId, hash, this.meta().revision);
     })();
+  }
+  readTopicMap() { const meta = this.meta(); return { ...readTopicMap(this.db), revision: meta.revision }; }
+  manageTopicMap(input: GlobalTopicMapMutation) {
+    const request = globalTopicMapMutationSchema.parse(input);
+    return this.changeTopicMap(request.operationId, request.expectedRevision, request, () => applyTopicMapAction(this.db, request.action));
+  }
+  private changeTopicMap(operationId: string, expectedRevision: number, value: unknown, action: () => void) {
+    const hash = digest(JSON.stringify(value));
+    this.db.transaction(() => {
+      const receipt = this.db.prepare('SELECT request_hash FROM global_operation WHERE operation_id=?').get(operationId) as { request_hash: string } | undefined;
+      if (receipt) { if (receipt.request_hash !== hash) fail('同一操作身份不能用于不同内容。'); return; }
+      const meta = this.meta(); if (expectedRevision !== meta.revision) fail('全局知识库已更新，请刷新后重试。', 'REVISION_CONFLICT');
+      action(); this.db.prepare('UPDATE global_meta SET revision=revision+1 WHERE id=1').run(); this.db.prepare('INSERT INTO global_operation VALUES(?,?,?)').run(operationId, hash, meta.revision + 1);
+    })();
+    return this.readTopicMap();
   }
   close() { this.db.close(); }
 }

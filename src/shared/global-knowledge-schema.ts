@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { frozenSourceDocumentSchema } from './source-document';
 import { learningAnnotationPayloadSchema, learningAnnotationSchema, sourceAssetsSchema } from './source-assets';
-import type { GlobalKnowledgeMutation, GlobalExtractionCommit } from './global-knowledge';
+import type { GlobalKnowledgeMutation, GlobalExtractionCommit, GlobalTopicMapMutation } from './global-knowledge';
 
 const id = z.uuid(), revision = z.number().int().positive();
 const ids = z.array(id).max(100).refine(values => new Set(values).size === values.length, '标签不能重复');
@@ -40,3 +40,12 @@ export const globalKnowledgePageSchema = z.object({ libraryId: id, revision, ent
 export const globalKnowledgeFrozenSchema = z.object({ libraryId: id, revision, entries: z.array(globalKnowledgeEntrySchema), categories: z.array(globalCategorySchema), tags: z.array(globalTagSchema), sourceAssets: sourceAssetsSchema, metadata: z.array(globalSourceMetadataSchema.safeExtend({ sourceDocumentId: id })) }).strict();
 export const globalFreezeRequestSchema = z.object({ entries: z.array(globalEntryRefSchema).min(1).max(100).refine(values => new Set(values.map(value => value.entryId)).size === values.length) }).strict();
 export const globalUsageSchema = z.object({ operationId: id, workId: id, workRevision: revision, entries: z.array(globalEntryRefSchema).min(1).max(100) }).strict();
+const point = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+export const globalTopicMapMutationSchema: z.ZodType<GlobalTopicMapMutation> = z.object({ operationId: id, expectedRevision: revision, action: z.discriminatedUnion('type', [
+  z.object({ type: z.literal('createNode'), parentId: id.nullable(), title: name }).strict(), z.object({ type: z.literal('renameNode'), id, title: name }).strict(),
+  z.object({ type: z.literal('updateNodeNote'), id, note: z.string().max(20000) }).strict(), z.object({ type: z.literal('moveNode'), id, parentId: id.nullable() }).strict(),
+  z.object({ type: z.literal('setNodeLayout'), nodeId: id, x: z.number().finite(), y: z.number().finite(), collapsed: z.boolean() }).strict(),
+  z.object({ type: z.literal('setViewport'), x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().min(0.1).max(4) }).strict(),
+  z.object({ type: z.literal('createEdge'), sourceId: id, targetId: id, label: z.string().max(500), controlPoints: z.array(point).max(20) }).strict(),
+  z.object({ type: z.literal('updateEdge'), id, label: z.string().max(500), controlPoints: z.array(point).max(20) }).strict(), z.object({ type: z.literal('deleteEdge'), id }).strict(), z.object({ type: z.literal('deleteNode'), id }).strict(),
+]) }).strict();

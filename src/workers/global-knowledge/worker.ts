@@ -23,6 +23,8 @@ port.on('message', (raw: unknown) => {
       case 'readFrozen': return repo.readFrozen(payload);
       case 'ingestExtraction': return repo.ingestExtraction(payload as Parameters<typeof repo.ingestExtraction>[0]);
       case 'recordUsage': return repo.recordUsage(payload);
+      case 'readGlobalTopicMap': z.object({}).strict().parse(payload); return repo.readTopicMap();
+      case 'manageGlobalTopicMap': return repo.manageTopicMap(payload as Parameters<typeof repo.manageTopicMap>[0]);
       case 'exportData': z.object({}).strict().parse(payload); return repo.exportData();
       case 'importData': { const value = z.object({ operationId: z.uuid(), data: globalKnowledgeArchiveDataSchema }).strict().parse(payload); return repo.importData(value.operationId, value.data); }
       default: throw new Error('未知全局知识库命令。');

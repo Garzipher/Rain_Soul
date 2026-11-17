@@ -11,6 +11,10 @@ CREATE TABLE IF NOT EXISTS global_usage(operation_id TEXT NOT NULL, work_id TEXT
 CREATE TABLE IF NOT EXISTS global_operation(operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, result_revision INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS global_search_document(entry_id TEXT PRIMARY KEY REFERENCES global_knowledge_entry(id), body TEXT NOT NULL, source TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS global_search_fts USING fts5(entry_id UNINDEXED, body, source, tokenize='trigram');
+CREATE TABLE IF NOT EXISTS global_mind_map_node(id TEXT PRIMARY KEY, parent_id TEXT, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS global_mind_map_edge(id TEXT PRIMARY KEY, source_id TEXT NOT NULL, target_id TEXT NOT NULL, label TEXT NOT NULL, control_points_json TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS global_mind_map_layout(node_id TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL, collapsed INTEGER NOT NULL CHECK(collapsed IN (0,1)));
+CREATE TABLE IF NOT EXISTS global_mind_map_viewport(id INTEGER PRIMARY KEY CHECK(id=1), x REAL NOT NULL, y REAL NOT NULL, zoom REAL NOT NULL CHECK(zoom>=0.1 AND zoom<=4));
 `;
 export const globalDefaults = [
   ['未分类', 'uncategorized'], ['人物描写', 'character'], ['景物描写', 'scenery'], ['内心描写', 'inner'],
