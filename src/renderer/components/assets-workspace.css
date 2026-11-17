@@ -9,6 +9,7 @@
 .asset-form :is(select, .select-field-trigger) { min-height: var(--control-height); }
 .asset-form input:focus-visible, .asset-form textarea:focus-visible, .asset-form :is(select, .select-field-trigger):focus-visible, .asset-picker summary:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
 .asset-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.asset-buttons .active { border-color: var(--accent, #2f5d50); color: var(--accent, #2f5d50); }
 .asset-buttons button { max-width: 100%; }
 .asset-tree-node .asset-tree-node { margin-left: 16px; border-left: 1px solid #e2edf5; padding-left: 6px; }
 .asset-tree-row { display: flex; gap: 4px; }

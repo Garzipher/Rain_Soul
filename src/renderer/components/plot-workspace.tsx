@@ -7,6 +7,7 @@ import type { WorkDetail } from '../../shared/contracts';
 import { StructureDialog } from './structure-dialog';
 import { conciseKnowledgeSource } from '../../shared/knowledge-source';
 import './assets-workspace.css';
+import { MindMapCanvas } from './mind-map-canvas';
 export interface AssetWorkspaceProps {
   work: WorkDetail; assets: AssetState; busy: boolean;
   onAction: (action: AssetAction) => Promise<boolean>;
@@ -48,6 +49,7 @@ export function PlotWorkspace(props: AssetWorkspaceProps) {
   const [creating, setCreating] = useState<{ kind: OutlineKind; parentId: string | null } | null>(null);
   const [title, setTitle] = useState('');
   const [childDirty, setChildDirty] = useState(false);
+  const [view, setView] = useState<'tree' | 'map'>('tree');
   const parent = useAssetAction(props, childDirty || !!title.trim());
   const selectedId = props.selectedId !== selection.externalId && !childDirty ? props.selectedId : selection.id;
   const selected = nodes.find((node) => node.id === selectedId) ?? nodes[0];
@@ -68,10 +70,10 @@ export function PlotWorkspace(props: AssetWorkspaceProps) {
       <AnimatedCollapse open={!collapsed.includes(node.id)}>{tree(node.id)}</AnimatedCollapse>
     </div>);
   return <section className="assets-workspace" aria-label="剧情架构">
-    <aside className="assets-tree"><h2>剧情节点</h2><div className="asset-buttons"><button className="secondary" disabled={parent.locked} onClick={() => create('volume', null)}>新增卷节点</button><button className="secondary" disabled={parent.locked} onClick={() => create('chapter', selected?.type === 'volume' ? selected.id : null)}>新增章节点</button><button className="secondary" disabled={parent.locked || !selected || selected.type === 'volume'} onClick={() => create('detail', selected?.type === 'chapter' ? selected.id : selected?.parentId ?? null)}>新增详细节点</button></div>{tree(null)}{!nodes.length && <p>尚无剧情节点，从卷或章开始。</p>}</aside>
+    <aside className="assets-tree"><h2>剧情节点</h2><div className="asset-buttons"><button type="button" className={`secondary${view === 'tree' ? ' active' : ''}`} disabled={parent.locked || childDirty || !!title.trim()} onClick={() => setView('tree')}>目录视图</button><button type="button" className={`secondary${view === 'map' ? ' active' : ''}`} disabled={parent.locked || childDirty || !!title.trim() || !props.assets.mindMap} onClick={() => setView('map')}>导图视图</button></div>{view === 'tree' && <><div className="asset-buttons"><button className="secondary" disabled={parent.locked} onClick={() => create('volume', null)}>新增卷节点</button><button className="secondary" disabled={parent.locked} onClick={() => create('chapter', selected?.type === 'volume' ? selected.id : null)}>新增章节点</button><button className="secondary" disabled={parent.locked || !selected || selected.type === 'volume'} onClick={() => create('detail', selected?.type === 'chapter' ? selected.id : selected?.parentId ?? null)}>新增详细节点</button></div>{tree(null)}{!nodes.length && <p>尚无剧情节点，从卷或章开始。</p>}</>}</aside>
     <div className="assets-detail">
       {parent.error && <p role="alert" className="asset-error">{parent.error}</p>}
-      {creating ? <form className="asset-form" onSubmit={(event) => { event.preventDefault(); if (title.trim()) void parent.execute({ type: 'createOutline', ...creating, title: title.trim() }).then((success) => { if (success) { setTitle(''); setCreating(null); } }); }}><h2>新增剧情节点</h2><label>节点名称<input autoFocus value={title} disabled={parent.locked} onChange={(event) => setTitle(event.target.value)} required /></label><div className="asset-buttons"><button className="primary" disabled={parent.locked || !title.trim()}>创建节点</button><button type="button" className="secondary" disabled={parent.locked} onClick={() => { setTitle(''); setCreating(null); }}>放弃更改</button></div></form>
+      {view === 'map' && props.assets.mindMap ? <MindMapCanvas state={props.assets.mindMap} busy={parent.locked} onAction={parent.execute} onSelectNode={id => setSelection({ id, externalId: props.selectedId })} /> : creating ? <form className="asset-form" onSubmit={(event) => { event.preventDefault(); if (title.trim()) void parent.execute({ type: 'createOutline', ...creating, title: title.trim() }).then((success) => { if (success) { setTitle(''); setCreating(null); } }); }}><h2>新增剧情节点</h2><label>节点名称<input autoFocus value={title} disabled={parent.locked} onChange={(event) => setTitle(event.target.value)} required /></label><div className="asset-buttons"><button className="primary" disabled={parent.locked || !title.trim()}>创建节点</button><button type="button" className="secondary" disabled={parent.locked} onClick={() => { setTitle(''); setCreating(null); }}>放弃更改</button></div></form>
         : selected && <PlotDetails key={`${selected.id}/${selected.title}/${selected.summary}/${selected.chapterId}`} {...props} node={selected} onDirtyChange={setChildDirty} />}
     </div>
   </section>;
