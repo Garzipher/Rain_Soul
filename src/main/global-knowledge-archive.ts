@@ -13,7 +13,7 @@ const sha = (value: string | Uint8Array) => createHash('sha256').update(value).d
 export async function createGlobalKnowledgeArchive(value: GlobalKnowledgeArchiveData): Promise<Buffer> {
   const data = globalKnowledgeArchiveDataSchema.parse(value), bytes = Buffer.from(JSON.stringify(data), 'utf8');
   if (bytes.length > limits.expanded - limits.manifest) throw new Error('全局知识库超过归档大小上限。');
-  const manifest = globalKnowledgeArchiveManifestSchema.parse({ format: 'rainsoulknowledge', formatVersion: 1, schemaVersion: 1, exportedAt: new Date().toISOString(), libraryId: data.libraryId, dataSha256: sha(bytes), count: data.entries.length });
+  const manifest = globalKnowledgeArchiveManifestSchema.parse({ format: 'rainsoulknowledge', formatVersion: 1, schemaVersion: data.topicMap ? 2 : 1, exportedAt: new Date().toISOString(), libraryId: data.libraryId, dataSha256: sha(bytes), count: data.entries.length });
   const zip = new JSZip(); zip.file('manifest.json', JSON.stringify(manifest)); zip.file('knowledge.json', bytes);
   return zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
 }
@@ -57,6 +57,7 @@ export async function parseGlobalKnowledgeArchive(input: Uint8Array): Promise<Gl
   const manifest = globalKnowledgeArchiveManifestSchema.parse(decode('manifest.json'));
   if (sha(files.get('knowledge.json')!) !== manifest.dataSha256) throw new Error('全局知识归档SHA256校验失败。');
   const data = globalKnowledgeArchiveDataSchema.parse(decode('knowledge.json'));
+  if ((manifest.schemaVersion === 2) !== !!data.topicMap) throw new Error('全局知识归档版本与内容不一致。');
   if (data.libraryId !== manifest.libraryId || data.entries.length !== manifest.count) throw new Error('全局知识归档清单与内容不一致。');
   for (const document of data.sourceAssets.documents) {
     if (sha(JSON.stringify(document.segments.map(segment => segment.text))) !== document.bodyHash || document.segments.some(segment => sha(segment.text) !== segment.textHash)) throw new Error('全局知识归档来源原文哈希不匹配。');

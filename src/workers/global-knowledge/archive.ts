@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { globalKnowledgeArchiveDataSchema, type GlobalKnowledgeArchiveData } from '../../shared/global-knowledge-archive';
 import { digest, putCategory, putEntry, putTag, readCategories, readSources, readTags, verifySource } from './records';
 import type { GlobalKnowledgePage } from '../../shared/global-knowledge';
+import { readTopicMap } from './topic-map';
 
 export function exportGlobalData(db: Database.Database, page: GlobalKnowledgePage): GlobalKnowledgeArchiveData {
   const assets = readSources(db, page.entries);
@@ -10,7 +11,9 @@ export function exportGlobalData(db: Database.Database, page: GlobalKnowledgePag
     const segments = document.segments.filter(segment => page.entries.some(entry => entry.segmentId === segment.id)).map((segment, index) => ({ ...segment, ordinal: index + 1 }));
     return { ...document, segments, bodyHash: digest(JSON.stringify(segments.map(segment => segment.text))) };
   }) };
-  return globalKnowledgeArchiveDataSchema.parse({ libraryId: page.libraryId, revision: page.revision, entries: page.entries, categories: page.categories, tags: page.tags, sourceAssets, metadata: assets.metadata });
+  const topicMap = readTopicMap(db), nodes = topicMap.nodes.filter(node => !node.deletedAt).map(({ id, scopeId, parentId, title, note, referenceEntryId, readOnly, deletedAt }) => ({ id, scopeId, parentId, title, note, referenceEntryId, readOnly, deletedAt }));
+  const nodeIds = new Set(nodes.map(node => node.id));
+  return globalKnowledgeArchiveDataSchema.parse({ libraryId: page.libraryId, revision: page.revision, entries: page.entries, categories: page.categories, tags: page.tags, sourceAssets, metadata: assets.metadata, topicMap: { ...topicMap, nodes, edges: topicMap.edges.filter(edge => !edge.deletedAt), layouts: topicMap.layouts.filter(layout => nodeIds.has(layout.nodeId)) } });
 }
 
 /** 全部身份重映射，导入总在一笔事务内完成，不覆盖同名现有条目。 */
@@ -43,5 +46,13 @@ export function importGlobalData(db: Database.Database, input: GlobalKnowledgeAr
   for (const annotation of data.sourceAssets.annotations) {
     const item = { ...annotation, id: map(annotation.id), entryId: map(annotation.entryId) };
     db.prepare('INSERT INTO global_learning_annotation VALUES(?,?,?)').run(item.id, item.entryId, JSON.stringify(item));
+  }
+  if (data.topicMap) {
+    const insertNode = db.prepare('INSERT INTO global_mind_map_node VALUES(?,?,?,?,?,NULL)');
+    data.topicMap.nodes.forEach((node, index) => insertNode.run(map(node.id), node.parentId ? map(node.parentId) : null, node.title, node.note, index));
+    const insertEdge = db.prepare('INSERT INTO global_mind_map_edge VALUES(?,?,?,?,?,NULL)');
+    for (const edge of data.topicMap.edges) insertEdge.run(map(edge.id), map(edge.sourceId), map(edge.targetId), edge.label, JSON.stringify(edge.controlPoints));
+    const insertLayout = db.prepare('INSERT INTO global_mind_map_layout VALUES(?,?,?,?)');
+    for (const layout of data.topicMap.layouts) insertLayout.run(map(layout.nodeId), layout.x, layout.y, layout.collapsed ? 1 : 0);
   }
 }

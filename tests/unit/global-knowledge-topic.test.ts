@@ -18,6 +18,22 @@ async function repository() {
 }
 
 describe('全局知识主题导图', () => {
+  it('全局知识归档保留主题子树、笔记、关联和布局并重映射身份', async () => {
+    const source = await repository(), target = await repository();
+    let state = source.manageTopicMap({ operationId: randomUUID(), expectedRevision: 1, action: { type: 'createNode', parentId: null, title: '主题' } });
+    const root = state.nodes[0].id;
+    state = source.manageTopicMap({ operationId: randomUUID(), expectedRevision: state.revision, action: { type: 'createNode', parentId: root, title: '子节点' } });
+    const child = state.nodes.find(node => node.title === '子节点')!.id;
+    state = source.manageTopicMap({ operationId: randomUUID(), expectedRevision: state.revision, action: { type: 'updateNodeNote', id: child, note: '学习笔记' } });
+    state = source.manageTopicMap({ operationId: randomUUID(), expectedRevision: state.revision, action: { type: 'setNodeLayout', nodeId: child, x: 20, y: 30, collapsed: true } });
+    source.manageTopicMap({ operationId: randomUUID(), expectedRevision: state.revision, action: { type: 'createEdge', sourceId: root, targetId: child, label: '关联', controlPoints: [{ x: 1, y: 2 }] } });
+    target.importData(randomUUID(), source.exportData());
+    const imported = target.readTopicMap(), newRoot = imported.nodes.find(node => node.title === '主题')!, newChild = imported.nodes.find(node => node.title === '子节点')!;
+    expect(newRoot.id).not.toBe(root);
+    expect(newChild).toMatchObject({ parentId: newRoot.id, note: '学习笔记' });
+    expect(imported.edges[0]).toMatchObject({ sourceId: newRoot.id, targetId: newChild.id, label: '关联', controlPoints: [{ x: 1, y: 2 }] });
+    expect(imported.layouts).toContainEqual({ nodeId: newChild.id, x: 20, y: 30, collapsed: true });
+  });
   it('旧版全局库升级保留原数据，失败时回滚结构和版本', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'rainsoul-global-migration-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));

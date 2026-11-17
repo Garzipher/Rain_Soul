@@ -8,6 +8,15 @@ describe('全局知识独立归档边界', () => {
   it('正式资产可以独立往返，不包含凭据或数据库路径', async () => {
     const data = empty(); expect(await parseGlobalKnowledgeArchive(await createGlobalKnowledgeArchive(data))).toEqual(data);
   });
+  it('主题归档使用新版本，并拒绝循环层级', async () => {
+    const base = empty(), nodeId = randomUUID();
+    const topicMap = { scopeId: base.libraryId, nodes: [{ id: nodeId, scopeId: base.libraryId, parentId: null, title: '主题', note: '笔记', referenceEntryId: null, readOnly: false, deletedAt: null }], edges: [], layouts: [], viewport: { x: 0, y: 0, zoom: 1 } };
+    const bytes = await createGlobalKnowledgeArchive({ ...base, topicMap });
+    const zip = await JSZip.loadAsync(bytes), manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+    expect(manifest.schemaVersion).toBe(2);
+    expect(await parseGlobalKnowledgeArchive(bytes)).toMatchObject({ topicMap });
+    await expect(createGlobalKnowledgeArchive({ ...base, topicMap: { ...topicMap, nodes: [{ ...topicMap.nodes[0], parentId: nodeId }] } })).rejects.toThrow();
+  });
   it('路径、数量、哈希不匹配拒绝解析', async () => {
     const zip = new JSZip(); zip.file('manifest.json', '{}'); zip.file('knowledge.json', '{}'); zip.file('secret.txt', '禁止');
     await expect(parseGlobalKnowledgeArchive(await zip.generateAsync({ type: 'nodebuffer' }))).rejects.toThrow('条目数量');
