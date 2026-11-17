@@ -11,7 +11,7 @@ describe('作品导图存储安全', () => {
       const before = (fixture.db.prepare('SELECT total_changes() AS count').get() as { count: number }).count;
       state = fixture.state();
       expect((fixture.db.prepare('SELECT total_changes() AS count').get() as { count: number }).count).toBe(before);
-      expect(state.mindMap!.nodes.find(node => node.id === id)).toMatchObject({ title: '新剧情', note: '新摘要' });
+      expect(state.mindMap!.nodes.find(node => node.id === id)).toMatchObject({ title: '新剧情', note: '新摘要', readOnly: true });
       expect(state.outlines.find(node => node.id === id)?.chapterId).toBe(fixture.chapterId);
     } finally { fixture.db.close(); }
   });

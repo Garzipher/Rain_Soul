@@ -43,7 +43,7 @@ export function readMindMap(db: Database.Database, scopeId: string) {
   const stored = hasTables ? rows(db, scopeId) : { nodes: [], edges: [], layouts: [], viewport: { x: 0, y: 0, zoom: 1 } };
   const outlines = db.prepare('SELECT id,parent_id AS parentId,title,summary,sort_order AS sortOrder,deleted_at AS deletedAt FROM outline_node ORDER BY sort_order,id').all() as { id: string; parentId: string | null; title: string; summary: string; sortOrder: number; deletedAt: string | null }[];
   const outlineIds = new Set(outlines.map(node => node.id));
-  const projections = outlines.map(node => ({ id: node.id, scopeId, parentId: node.parentId, title: node.title, note: node.summary, referenceEntryId: null, readOnly: false, deletedAt: node.deletedAt }));
+  const projections = outlines.map(node => ({ id: node.id, scopeId, parentId: node.parentId, title: node.title, note: node.summary, referenceEntryId: null, readOnly: true, deletedAt: node.deletedAt }));
   return { ...stored, nodes: [...projections, ...stored.nodes.filter(node => !outlineIds.has(node.id))] };
 }
 
