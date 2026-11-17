@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { AssetAction, AssetState } from '../../shared/assets';
 import type { MindMapNode } from '../../shared/mind-map';
 import './mind-map-canvas.css';
@@ -20,10 +20,45 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
   const [note, setNote] = useState('');
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
+  const [viewport, setViewport] = useState(state.viewport);
+  const [moving, setMoving] = useState<{ id: string; left: number; top: number } | null>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
+  const suppressClick = useRef(false);
+  useEffect(() => () => dragCleanup.current?.(), []);
+  useEffect(() => { setViewport(state.viewport); }, [state.viewport]);
   const layouts = useMemo(() => new Map(state.layouts.map(layout => [layout.nodeId, layout])), [state.layouts]);
   const nodes = state.nodes.filter(node => !node.deletedAt);
   const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
-  const positions = new Map(nodes.map((node, index) => [node.id, nodePosition(node, index, layouts.get(node.id))]));
+  const positions = new Map(nodes.map((node, index) => [node.id, moving?.id === node.id ? moving : nodePosition(node, index, layouts.get(node.id))]));
+  async function saveView(next: typeof viewport) {
+    const previous = viewport;
+    setViewport(next); setError('');
+    try { if (!await onAction({ type: 'setMindMapViewport', ...next })) { setViewport(previous); setError('画布视口保存失败。'); } }
+    catch (reason) { setViewport(previous); setError(reason instanceof Error ? reason.message : '画布视口保存失败。'); }
+  }
+  function startDrag(event: ReactMouseEvent, node?: MindMapNode) {
+    if (node) { event.stopPropagation(); suppressClick.current = false; }
+    if (busy || event.button !== 0 || (node?.readOnly ?? false)) return;
+    event.preventDefault(); event.stopPropagation();
+    const startX = event.clientX, startY = event.clientY, origin = node ? positions.get(node.id)! : { left: 0, top: 0 };
+    let dx = 0, dy = 0;
+    const move = (e: MouseEvent) => {
+      dx = e.clientX - startX; dy = e.clientY - startY;
+      if (node) setMoving({ id: node.id, left: origin.left + dx / viewport.zoom, top: origin.top + dy / viewport.zoom });
+      else setViewport({ ...viewport, x: viewport.x + dx, y: viewport.y + dy });
+    };
+    const cleanup = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', end); dragCleanup.current = null; };
+    const end = () => {
+      cleanup();
+      if (Math.abs(dx) + Math.abs(dy) < 3) { setMoving(null); if (!node) setViewport(viewport); return; }
+      if (!node) { void saveView({ ...viewport, x: viewport.x + dx, y: viewport.y + dy }); return; }
+      suppressClick.current = true;
+      const next = { type: 'setMindMapLayout' as const, nodeId: node.id, x: origin.left + dx / viewport.zoom, y: origin.top + dy / viewport.zoom, collapsed: layouts.get(node.id)?.collapsed ?? false };
+      void onAction(next).then(ok => { if (!ok) setError('节点位置保存失败。'); }).catch(reason => setError(reason instanceof Error ? reason.message : '节点位置保存失败。')).finally(() => setMoving(null));
+    };
+    dragCleanup.current?.(); dragCleanup.current = cleanup;
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+  }
   async function saveNote() {
     if (!selected || selected.readOnly || !dirty) return;
     setError('');
@@ -39,11 +74,15 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
   return <section className="mind-map-canvas" aria-label="思维导图">
     <div className="mind-map-toolbar">
       <span aria-live="polite">{nodes.length ? `节点 ${nodes.length}` : '尚无导图节点'}</span>
+      <button type="button" className="secondary" title="缩小画布" aria-label="缩小画布" disabled={busy || viewport.zoom <= 0.1} onClick={() => void saveView({ ...viewport, zoom: Math.max(0.1, Math.round((viewport.zoom - 0.2) * 10) / 10) })}>−</button>
+      <output aria-label="画布缩放比例">{Math.round(viewport.zoom * 100)}%</output>
+      <button type="button" className="secondary" title="放大画布" aria-label="放大画布" disabled={busy || viewport.zoom >= 4} onClick={() => void saveView({ ...viewport, zoom: Math.min(4, Math.round((viewport.zoom + 0.2) * 10) / 10) })}>+</button>
       <button type="button" className="secondary" disabled={busy || !selected || selected.readOnly || !dirty} onClick={() => void saveNote()}>保存笔记</button>
       <button type="button" className="secondary" disabled={busy || !dirty} onClick={() => { setNote(selected?.note ?? ''); setDirty(false); setError(''); }}>放弃笔记</button>
     </div>
     {error && <p className="mind-map-error" role="alert">{error}</p>}
-    <div className="mind-map-stage" role="application" aria-label="导图画布">
+    <div className="mind-map-stage" role="application" aria-label="导图画布" onMouseDown={event => startDrag(event)}>
+      <div className="mind-map-world" style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}>
       <svg className="mind-map-edges" aria-hidden="true">
         {state.edges.filter(edge => !edge.deletedAt).map(edge => {
           const source = positions.get(edge.sourceId), target = positions.get(edge.targetId);
@@ -52,9 +91,10 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
         })}
       </svg>
       {nodes.map((node, index) => {
-        const position = nodePosition(node, index, layouts.get(node.id));
-        return <button type="button" key={node.id} className={`mind-map-node${selected?.id === node.id ? ' selected' : ''}${node.readOnly ? ' readonly' : ''}`} style={{ left: position.left, top: position.top }} aria-label={`选择导图节点：${node.title}`} aria-current={selected?.id === node.id ? 'true' : undefined} onClick={() => selectNode(node.id)}>{node.title}</button>;
+        const position = positions.get(node.id) ?? nodePosition(node, index, layouts.get(node.id));
+        return <button type="button" key={node.id} className={`mind-map-node${selected?.id === node.id ? ' selected' : ''}${node.readOnly ? ' readonly' : ''}`} style={{ left: position.left, top: position.top }} aria-label={`选择导图节点：${node.title}`} aria-current={selected?.id === node.id ? 'true' : undefined} onMouseDown={event => startDrag(event, node)} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } selectNode(node.id); }}>{node.title}</button>;
       })}
+      </div>
     </div>
     {selected && <aside className="mind-map-note" aria-label="节点笔记"><h3>{selected.title}</h3><p>{selected.readOnly ? '剧情投影节点请在目录详情中编辑。' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || selected.readOnly} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
   </section>;

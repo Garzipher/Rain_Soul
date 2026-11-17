@@ -31,4 +31,72 @@ describe('思维导图画布', () => {
     expect(screen.getByRole('button', { name: '保存笔记' })).toBeDisabled();
     expect(onAction).not.toHaveBeenCalled();
   });
+  it('缩放画布后保存视口，并限制缩放范围', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    fireEvent.click(screen.getByRole('button', { name: '放大画布' }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'setMindMapViewport', x: 0, y: 0, zoom: 1.2 }));
+    expect(screen.getByText('120%')).toBeVisible();
+  });
+  it('拖动普通节点时按照缩放比例保存坐标', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={{ ...state, viewport: { x: 0, y: 0, zoom: 2 } }} onAction={onAction} />);
+    const node = screen.getByRole('button', { name: '选择导图节点：笔记点' });
+    fireEvent.mouseDown(node, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(window, { clientX: 110, clientY: 50 });
+    fireEvent.mouseUp(window, { clientX: 110, clientY: 50 });
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'setMindMapLayout', nodeId: state.nodes[1].id, x: 270, y: 120, collapsed: false }));
+  });
+  it('拖动画布空白处保存平移视口', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    const stage = screen.getByRole('application', { name: '导图画布' });
+    fireEvent.mouseDown(stage, { button: 0, clientX: 10, clientY: 20 });
+    fireEvent.mouseMove(window, { clientX: 50, clientY: 80 });
+    fireEvent.mouseUp(window, { clientX: 50, clientY: 80 });
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'setMindMapViewport', x: 40, y: 60, zoom: 1 }));
+  });
+  it('保存画布位置失败后恢复原视口', async () => {
+    const onAction = vi.fn(async () => false);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    fireEvent.click(screen.getByRole('button', { name: '放大画布' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('画布视口保存失败');
+    expect(screen.getByText('100%')).toBeVisible();
+  });
+  it('空白处微小移动不保存也不改变视口', () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    const stage = screen.getByRole('application', { name: '导图画布' });
+    fireEvent.mouseDown(stage, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(window, { clientX: 11, clientY: 10 });
+    fireEvent.mouseUp(window, { clientX: 11, clientY: 10 });
+    expect(stage.firstElementChild).toHaveStyle({ transform: 'translate(0px, 0px) scale(1)' });
+    expect(onAction).not.toHaveBeenCalled();
+  });
+  it('拖动后再次点击节点仍可选择', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    const node = screen.getByRole('button', { name: '选择导图节点：笔记点' });
+    fireEvent.mouseDown(node, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(window, { clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(window, { clientX: 50, clientY: 50 });
+    fireEvent.click(node);
+    fireEvent.mouseDown(node, { button: 0, clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(window, { clientX: 50, clientY: 50 });
+    fireEvent.click(node);
+    expect(screen.getByRole('textbox', { name: '节点笔记' })).toHaveValue('旧笔记');
+  });
+  it('在节点外结束拖动后，下一次点击仍能选择节点', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} />);
+    const node = screen.getByRole('button', { name: '选择导图节点：笔记点' });
+    fireEvent.mouseDown(node, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(window, { clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(window, { clientX: 50, clientY: 50 });
+    await waitFor(() => expect(onAction).toHaveBeenCalled());
+    fireEvent.mouseDown(node, { button: 0, clientX: 50, clientY: 50 });
+    fireEvent.mouseUp(node, { clientX: 50, clientY: 50 });
+    fireEvent.click(node);
+    expect(screen.getByRole('textbox', { name: '节点笔记' })).toHaveValue('旧笔记');
+  });
 });
