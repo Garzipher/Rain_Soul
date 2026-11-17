@@ -56,8 +56,17 @@ export function applyMindMapAsset(db: Database.Database, action: AssetAction, sc
       if (action.parentId !== null && !current.nodes.some(node => node.id === action.parentId && !node.deletedAt)) throw new RepositoryError('NOT_FOUND', '导图父节点不存在。');
       const id = randomUUID(); db.prepare('INSERT INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,?,?,?,?,?,?,NULL)').run(id, scopeId, action.parentId, action.title, '', null, 0, nextOrder(db, scopeId, action.parentId)); return true;
     }
-    case 'renameMindMapNode': db.prepare('UPDATE mind_map_node SET title=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.title, action.id, scopeId); return true;
-    case 'updateMindMapNote': db.prepare('UPDATE mind_map_node SET note=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.note, action.id, scopeId); return true;
+    case 'renameMindMapNode':
+    case 'updateMindMapNote': {
+      const outline = db.prepare('SELECT 1 FROM outline_node WHERE id=? AND deleted_at IS NULL').get(action.id);
+      const column = action.type === 'renameMindMapNode' ? 'title' : 'summary';
+      const value = action.type === 'renameMindMapNode' ? action.title : action.note;
+      const result = outline
+        ? db.prepare(`UPDATE outline_node SET ${column}=? WHERE id=? AND deleted_at IS NULL`).run(value, action.id)
+        : db.prepare(`UPDATE mind_map_node SET ${column === 'summary' ? 'note' : column}=? WHERE id=? AND scope_id=? AND deleted_at IS NULL AND read_only=0`).run(value, action.id, scopeId);
+      if (!result.changes) throw new RepositoryError('NOT_FOUND', '导图节点不存在、已删除或不可编辑。');
+      return true;
+    }
     case 'moveMindMapNode': {
       validateParentMove(current.nodes.filter(node => !node.deletedAt), action.id, action.parentId);
       db.prepare('UPDATE mind_map_node SET parent_id=?,sort_order=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.parentId, nextOrder(db, scopeId, action.parentId), action.id, scopeId); return true;

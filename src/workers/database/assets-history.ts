@@ -10,7 +10,7 @@ export function recordAssetHistory(db: Database.Database, table: AssetTable, id:
   db.prepare('INSERT OR IGNORE INTO asset_history VALUES(?,?,?,?,?)').run(table, id, revision, phase, JSON.stringify(row));
 }
 export function recordAssetChanges(db: Database.Database, action: AssetAction, revision: number, phase: 'before' | 'after') {
-  const table: AssetTable | null = action.type.endsWith('Outline') || action.type === 'setOutlineKnowledge' ? 'outline_node'
+  const table: AssetTable | null = action.type.endsWith('Outline') || action.type === 'setOutlineKnowledge' || action.type === 'renameMindMapNode' || action.type === 'updateMindMapNote' ? 'outline_node'
     : action.type.endsWith('Foreshadow') ? 'foreshadow' : action.type.endsWith('Evidence') ? 'evidence'
       : action.type.endsWith('Category') ? 'category' : action.type.endsWith('Tag') ? 'tag' : action.type.endsWith('Knowledge') ? 'knowledge_entry' : null;
   if (table && 'id' in action) recordAssetHistory(db, table, action.id, revision, phase);
