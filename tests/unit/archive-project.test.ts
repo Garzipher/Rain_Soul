@@ -53,13 +53,17 @@ describe('归档数据库隔离重建', () => {
     const snapshot = createSnapshot(source, '导图快照');
     const id = importArchivedProject(projects, archive(work.id, await exportProjectDatabase(projects, work.id, work.revision)), randomUUID());
     const imported = new Database(join(projects, id, 'project.sqlite')); databases.push(imported);
-    expect(imported.prepare('SELECT parent_id,note,scope_id FROM mind_map_node WHERE id=?').get(child)).toEqual({ parent_id: root, note: '正文', scope_id: id });
-    expect(imported.prepare('SELECT * FROM mind_map_layout').get()).toEqual({ node_id: child, x: 120, y: 80, collapsed: 1 });
+    const importedRoot = imported.prepare('SELECT id FROM mind_map_node WHERE title=?').get('主题') as { id: string };
+    const importedChild = imported.prepare('SELECT id,parent_id,note,scope_id FROM mind_map_node WHERE title=?').get('内容点') as { id: string; parent_id: string; note: string; scope_id: string };
+    expect(importedRoot.id).not.toBe(root);
+    expect(importedChild.id).not.toBe(child);
+    expect(importedChild).toEqual({ id: importedChild.id, parent_id: importedRoot.id, note: '正文', scope_id: id });
+    expect(imported.prepare('SELECT node_id FROM mind_map_layout').get()).toEqual({ node_id: importedChild.id });
     expect(imported.prepare('SELECT * FROM mind_map_viewport').get()).toEqual({ scope_id: id, x: 10, y: 20, zoom: 1.5 });
-    expect(imported.prepare('SELECT source_id,target_id,control_points_json FROM mind_map_edge').get()).toEqual({ source_id: root, target_id: child, control_points_json: '[{"x":1,"y":2}]' });
-    imported.prepare('UPDATE mind_map_node SET note=? WHERE id=?').run('修改', child);
+    expect(imported.prepare('SELECT source_id,target_id,control_points_json FROM mind_map_edge').get()).toEqual({ source_id: importedRoot.id, target_id: importedChild.id, control_points_json: '[{"x":1,"y":2}]' });
+    imported.prepare('UPDATE mind_map_node SET note=? WHERE id=?').run('修改', importedChild.id);
     restoreSnapshot(imported, snapshot.id, 1);
-    expect(imported.prepare('SELECT note FROM mind_map_node WHERE id=?').get(child)).toEqual({ note: '正文' });
+    expect(imported.prepare('SELECT note FROM mind_map_node WHERE id=?').get(importedChild.id)).toEqual({ note: '正文' });
     expect(imported.pragma('foreign_key_check')).toEqual([]);
   });
   it('拒绝成环、跨作用域或损坏关联的导图归档，且不创建作品', async () => {

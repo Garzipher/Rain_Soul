@@ -149,7 +149,27 @@ function remapSources(payload: Payload, identities: SourceIdentityMap) {
   for (const row of payload.knowledge_source) { row.source_id = mapped(row.source_id); row.segment_id = mapped(row.segment_id); }
   for (const row of payload.learning_annotation) row.id = mapped(row.id);
 }
-function copySnapshots(source: Database.Database, target: Database.Database, oldId: string, newId: string, identities: SourceIdentityMap = new Map()) {
+function remapMindMap(payload: Payload, identities: SourceIdentityMap, scopeId: string) {
+  const mapped = (value: string | number | null, prefix: 'node' | 'edge') => {
+    const key = `mind-map-${prefix}:${String(value)}`;
+    if (!identities.has(key)) identities.set(key, randomUUID());
+    return identities.get(key)!;
+  };
+  for (const row of payload.mind_map_node ?? []) row.id = mapped(row.id, 'node');
+  for (const row of payload.mind_map_node ?? []) {
+    if (row.parent_id !== null) row.parent_id = mapped(row.parent_id, 'node');
+    row.scope_id = scopeId;
+  }
+  for (const row of payload.mind_map_edge ?? []) row.id = mapped(row.id, 'edge');
+  for (const row of payload.mind_map_edge ?? []) {
+    row.scope_id = scopeId;
+    row.source_id = mapped(row.source_id, 'node');
+    row.target_id = mapped(row.target_id, 'node');
+  }
+  for (const row of payload.mind_map_layout ?? []) row.node_id = mapped(row.node_id, 'node');
+  for (const row of payload.mind_map_viewport ?? []) row.scope_id = scopeId;
+}
+function copySnapshots(source: Database.Database, target: Database.Database, oldId: string, newId: string, sourceIdentities: SourceIdentityMap = new Map(), mindMapIdentities: SourceIdentityMap = new Map()) {
   const rows = source.prepare('SELECT * FROM snapshot').all() as Row[];
   const ids = new Set(rows.map(row => row.id));
   const insert = target.prepare('INSERT INTO snapshot VALUES(?,?,?,?,?,?,?,?,?)');
@@ -164,6 +184,7 @@ function copySnapshots(source: Database.Database, target: Database.Database, old
     validateLearningPayload(payload);
     for (const table of learning) delete payload[table];
     for (const table of sourceAssetTables) if (!Object.hasOwn(payload, table)) payload[table] = [];
+    if (row.schema_version === 4) for (const table of mindMapTables) if (!Object.hasOwn(payload, table)) payload[table] = [];
     if (row.schema_version === 2) normalizeSourceCoordinates(payload);
     const check = trustedDb();
     try { check.transaction(() => {
@@ -174,8 +195,10 @@ function copySnapshots(source: Database.Database, target: Database.Database, old
     catch (error) { throw new Error(`归档快照关系校验失败：${error instanceof Error ? error.message : '无效内容'}`, { cause: error }); }
     finally { check.close(); }
     payload.work_meta[0].id = newId;
-    if (row.schema_version === 4) for (const table of ['mind_map_node', 'mind_map_edge', 'mind_map_viewport']) for (const item of payload[table]) item.scope_id = newId;
-    if (oldId !== newId) remapSources(payload, identities);
+    if (oldId !== newId) {
+      remapSources(payload, sourceIdentities);
+      remapMindMap(payload, mindMapIdentities, newId);
+    }
     if (row.schema_version === 1) for (const table of sourceAssetTables) delete payload[table];
     if (row.schema_version === 2) delete payload.source_capture;
     const rewritten = JSON.stringify(payload);
@@ -256,14 +279,14 @@ export function importArchivedProject(projects: string, input: ParsedProjectArch
     const payload = readRows(source);
     if (manifest.schemaVersion === 6) normalizeSourceCoordinates(payload);
     const db = target;
-    const identities: SourceIdentityMap = new Map();
+    const sourceIdentities: SourceIdentityMap = new Map(), mindMapIdentities: SourceIdentityMap = new Map();
     db.transaction(() => {
       insertRows(db, payload); checkGraph(db, manifest.projectId);
-      remapSources(payload, identities);
-      for (const table of ['mind_map_node', 'mind_map_edge', 'mind_map_viewport']) for (const item of payload[table]) item.scope_id = id;
+      remapSources(payload, sourceIdentities);
+      remapMindMap(payload, mindMapIdentities, id);
       insertRows(db, payload);
       db.prepare('UPDATE work_meta SET id=?').run(id);
-      copySnapshots(source!, db, manifest.projectId, id, identities);
+      copySnapshots(source!, db, manifest.projectId, id, sourceIdentities, mindMapIdentities);
       copyConversations(source!, db, manifest.schemaVersion);
       db.exec('CREATE TABLE import_receipt(request_hash TEXT NOT NULL)'); db.prepare('INSERT INTO import_receipt VALUES(?)').run(receiptHash);
       rebuildAssetSearch(db); assertIntegrity(db);
