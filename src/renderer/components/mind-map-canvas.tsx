@@ -12,9 +12,23 @@ export interface MindMapCanvasProps {
   editableProjectionIds?: readonly string[];
 }
 
-function nodePosition(node: MindMapNode, index: number, layout: NonNullable<AssetState['mindMap']>['layouts'][number] | undefined) {
-  if (layout) return { left: layout.x, top: layout.y };
-  return { left: 32 + (index % 3) * 220, top: 28 + Math.floor(index / 3) * 116 };
+function defaultPositions(nodes: MindMapNode[]) {
+  const result = new Map<string, { left: number; top: number }>();
+  const children = new Map<string | null, MindMapNode[]>();
+  const ids = new Set(nodes.map(node => node.id));
+  for (const node of nodes) {
+    const parent = node.parentId && ids.has(node.parentId) ? node.parentId : null;
+    children.set(parent, [...children.get(parent) ?? [], node]);
+  }
+  let row = 0;
+  function visit(node: MindMapNode, depth: number) {
+    if (result.has(node.id)) return;
+    result.set(node.id, { left: 32 + depth * 220, top: 28 + row++ * 116 });
+    for (const child of children.get(node.id) ?? []) visit(child, depth + 1);
+  }
+  for (const root of children.get(null) ?? []) visit(root, 0);
+  for (const node of nodes) visit(node, 0);
+  return result;
 }
 
 export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onDirtyChange, editableProjectionIds = [] }: MindMapCanvasProps) {
@@ -36,7 +50,11 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
   const nodes = state.nodes.filter(node => !node.deletedAt);
   const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
   const editable = selected && (!selected.readOnly || editableProjectionIds.includes(selected.id));
-  const positions = new Map(nodes.map((node, index) => [node.id, moving?.id === node.id ? moving : nodePosition(node, index, layouts.get(node.id))]));
+  const defaults = defaultPositions(nodes);
+  const positions = new Map(nodes.map(node => {
+    const layout = layouts.get(node.id);
+    return [node.id, moving?.id === node.id ? moving : layout ? { left: layout.x, top: layout.y } : defaults.get(node.id)!];
+  }));
   async function saveView(next: typeof viewport) {
     const previous = viewport;
     setViewport(next); setError('');
@@ -97,14 +115,19 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
     <div className="mind-map-stage" role="application" aria-label="导图画布" onMouseDown={event => startDrag(event)}>
       <div className="mind-map-world" style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}>
       <svg className="mind-map-edges" aria-hidden="true">
+        {nodes.map(node => {
+          const parent = node.parentId ? positions.get(node.parentId) : undefined, child = positions.get(node.id);
+          if (!parent || !child) return null;
+          return <line className="mind-map-hierarchy" key={`parent-${node.id}`} x1={parent.left + 152} y1={parent.top + 28} x2={child.left} y2={child.top + 28} />;
+        })}
         {state.edges.filter(edge => !edge.deletedAt).map(edge => {
           const source = positions.get(edge.sourceId), target = positions.get(edge.targetId);
           if (!source || !target) return null;
           return <line key={edge.id} x1={source.left + 76} y1={source.top + 28} x2={target.left + 76} y2={target.top + 28} />;
         })}
       </svg>
-      {nodes.map((node, index) => {
-        const position = positions.get(node.id) ?? nodePosition(node, index, layouts.get(node.id));
+      {nodes.map(node => {
+        const position = positions.get(node.id)!;
         return <button type="button" key={node.id} className={`mind-map-node${selected?.id === node.id ? ' selected' : ''}${node.readOnly ? ' readonly' : ''}`} style={{ left: position.left, top: position.top }} aria-label={`选择导图节点：${node.title}`} aria-current={selected?.id === node.id ? 'true' : undefined} onMouseDown={event => startDrag(event, node)} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } selectNode(node.id); }}>{node.title}</button>;
       })}
       </div>

@@ -14,6 +14,14 @@ const state: NonNullable<AssetState['mindMap']> = {
 
 describe('思维导图画布', () => {
   afterEach(cleanup);
+  it('按照父子层级排列节点并显示层级连线', () => {
+    const root = { ...state.nodes[0] }, child = { ...state.nodes[1], parentId: root.id };
+    const { container } = render(<MindMapCanvas state={{ ...state, nodes: [root, child], edges: [], layouts: [] }} onAction={vi.fn(async () => true)} />);
+    const rootButton = screen.getByRole('button', { name: '选择导图节点：主题' });
+    const childButton = screen.getByRole('button', { name: '选择导图节点：笔记点' });
+    expect(parseFloat(childButton.style.left)).toBeGreaterThan(parseFloat(rootButton.style.left));
+    expect(container.querySelectorAll('.mind-map-hierarchy')).toHaveLength(1);
+  });
   it('显示节点和关联边，选中用户节点可保存笔记', async () => {
     const onAction = vi.fn(async () => true);
     render(<MindMapCanvas state={state} onAction={onAction} editableProjectionIds={[state.nodes[0].id]} />);
