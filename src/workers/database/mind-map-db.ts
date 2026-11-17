@@ -77,9 +77,17 @@ export function applyMindMapAsset(db: Database.Database, action: AssetAction, sc
       if (action.sourceId === action.targetId || !current.nodes.some(node => node.id === action.sourceId) || !current.nodes.some(node => node.id === action.targetId)) throw new RepositoryError('INVALID_INPUT', '导图关联节点无效。');
       db.prepare('INSERT INTO mind_map_edge(id,scope_id,source_id,target_id,label,control_points_json,deleted_at) VALUES(?,?,?,?,?,?,NULL)').run(randomUUID(), scopeId, action.sourceId, action.targetId, action.label, JSON.stringify(action.controlPoints)); return true;
     }
-    case 'updateMindMapEdge': db.prepare('UPDATE mind_map_edge SET label=?,control_points_json=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.label, JSON.stringify(action.controlPoints), action.id, scopeId); return true;
-    case 'deleteMindMapEdge': db.prepare('UPDATE mind_map_edge SET deleted_at=? WHERE id=? AND scope_id=?').run(new Date().toISOString(), action.id, scopeId); return true;
-    case 'deleteMindMapNode': db.prepare('UPDATE mind_map_node SET deleted_at=? WHERE id=? AND scope_id=?').run(new Date().toISOString(), action.id, scopeId); return true;
+    case 'updateMindMapEdge':
+    case 'deleteMindMapEdge':
+    case 'deleteMindMapNode': {
+      const result = action.type === 'updateMindMapEdge'
+        ? db.prepare('UPDATE mind_map_edge SET label=?,control_points_json=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(action.label, JSON.stringify(action.controlPoints), action.id, scopeId)
+        : action.type === 'deleteMindMapEdge'
+          ? db.prepare('UPDATE mind_map_edge SET deleted_at=? WHERE id=? AND scope_id=? AND deleted_at IS NULL').run(new Date().toISOString(), action.id, scopeId)
+          : db.prepare('UPDATE mind_map_node SET deleted_at=? WHERE id=? AND scope_id=? AND deleted_at IS NULL AND read_only=0').run(new Date().toISOString(), action.id, scopeId);
+      if (!result.changes) throw new RepositoryError('NOT_FOUND', '导图对象不存在、已删除或不可编辑。');
+      return true;
+    }
     default: return false;
   }
 }

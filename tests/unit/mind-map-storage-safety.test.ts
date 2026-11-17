@@ -30,4 +30,19 @@ describe('作品导图存储安全', () => {
       expect(() => fixture.change({ type: 'renameMindMapNode', id: crypto.randomUUID(), title: '不存在' })).toThrow();
     } finally { fixture.db.close(); }
   });
+  it('缺失、已删除或只读的导图节点与关联操作必须报错并回滚版本', () => {
+    const fixture = assetFixture();
+    try {
+      const state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '节点' });
+      const id = state.mindMap!.nodes[0].id, missing = crypto.randomUUID();
+      fixture.db.prepare('UPDATE mind_map_node SET read_only=1 WHERE id=?').run(id);
+      const before = fixture.db.prepare('SELECT revision FROM work_meta').get();
+      expect(() => fixture.change({ type: 'updateMindMapNote', id, note: '不应保存' })).toThrow();
+      expect(() => fixture.change({ type: 'updateMindMapEdge', id: missing, label: '', controlPoints: [] })).toThrow();
+      expect(() => fixture.change({ type: 'deleteMindMapEdge', id: missing })).toThrow();
+      expect(() => fixture.change({ type: 'deleteMindMapNode', id: missing })).toThrow();
+      expect(fixture.db.prepare('SELECT revision FROM work_meta').get()).toEqual(before);
+      expect(fixture.db.prepare('SELECT note FROM mind_map_node WHERE id=?').get(id)).toEqual({ note: '' });
+    } finally { fixture.db.close(); }
+  });
 });
