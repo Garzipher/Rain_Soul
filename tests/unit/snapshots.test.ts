@@ -1,16 +1,61 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { assetFixture } from './assets-helper';
+import { initializeSourceSchema } from '../../src/workers/database/source-schema';
 import { createSnapshot, initializeSnapshots, listSnapshots, restoreSnapshot, previewSnapshot } from '../../src/workers/database/snapshots';
 
 describe('整部作品快照与无损恢复', () => {
   let fixture: ReturnType<typeof assetFixture>;
   beforeEach(() => { fixture = assetFixture(); initializeSnapshots(fixture.db); });
   afterEach(() => fixture.db.close());
-  it('存在尚不受快照支持的导图数据时拒绝创建快照，避免误以为已经备份', () => {
+  it('快照版本4保存并恢复导图节点、笔记、边、布局和视口', () => {
+    initializeSourceSchema(fixture.db);
+    let state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '主题' });
+    const root = state.mindMap!.nodes.find(node => node.title === '主题')!.id;
+    state = fixture.change({ type: 'createMindMapNode', parentId: root, title: '内容点' });
+    const point = state.mindMap!.nodes.find(node => node.title === '内容点')!.id;
+    fixture.change({ type: 'updateMindMapNote', id: point, note: '快照笔记' });
+    fixture.change({ type: 'setMindMapLayout', nodeId: point, x: 10, y: 20, collapsed: true });
+    fixture.change({ type: 'setMindMapViewport', x: 30, y: 40, zoom: 1.4 });
+    fixture.change({ type: 'createMindMapEdge', sourceId: root, targetId: point, label: '关联', controlPoints: [{ x: 1, y: 2 }] });
+    const snapshot = createSnapshot(fixture.db, '导图');
+    expect(snapshot.schemaVersion).toBe(4);
+    fixture.change({ type: 'updateMindMapNote', id: point, note: '当前笔记' });
+    restoreSnapshot(fixture.db, snapshot.id, 8);
+    expect(fixture.state().mindMap!.nodes.find(node => node.id === point)?.note).toBe('快照笔记');
+    expect(fixture.state().mindMap!.layouts).toContainEqual({ nodeId: point, x: 10, y: 20, collapsed: true });
+    expect(fixture.state().mindMap!.viewport).toEqual({ x: 30, y: 40, zoom: 1.4 });
+    expect(fixture.state().mindMap!.edges).toHaveLength(1);
+  });
+  it('导图表不完整时拒绝创建快照，避免误以为已经备份', () => {
     fixture.change({ type: 'createMindMapNode', parentId: null, title: '未归档节点' });
+    fixture.db.exec('DROP TABLE mind_map_edge');
     expect(() => createSnapshot(fixture.db, '备份')).toThrow(/导图/);
     expect(listSnapshots(fixture.db)).toHaveLength(0);
-    expect(fixture.state().mindMap?.nodes.some(node => node.title === '未归档节点')).toBe(true);
+    expect(fixture.db.prepare('SELECT title FROM mind_map_node').get()).toEqual({ title: '未归档节点' });
+  });
+  it('恢复旧快照前保存完整导图，可用安全快照取回', () => {
+    initializeSourceSchema(fixture.db);
+    const old = createSnapshot(fixture.db, '旧稿');
+    fixture.change({ type: 'createMindMapNode', parentId: null, title: '后来添加的节点' });
+    const result = restoreSnapshot(fixture.db, old.id, 2);
+    expect(fixture.state().mindMap!.nodes).toEqual([]);
+    expect(result.safety.schemaVersion).toBe(4);
+    restoreSnapshot(fixture.db, result.safety.id, 3);
+    expect(fixture.state().mindMap!.nodes.map(node => node.title)).toContain('后来添加的节点');
+  });
+  it('即使重新计算哈希，成环导图快照也不能恢复或创建安全快照', () => {
+    initializeSourceSchema(fixture.db);
+    const state = fixture.change({ type: 'createMindMapNode', parentId: null, title: '节点' });
+    const snapshot = createSnapshot(fixture.db, '原稿');
+    const row = fixture.db.prepare('SELECT payload_json FROM snapshot WHERE id=?').get(snapshot.id) as { payload_json: string };
+    const payload = JSON.parse(row.payload_json);
+    payload.mind_map_node[0].parent_id = state.mindMap!.nodes[0].id;
+    const encoded = JSON.stringify(payload);
+    fixture.db.prepare('UPDATE snapshot SET payload_json=?,payload_hash=? WHERE id=?').run(encoded, createHash('sha256').update(encoded).digest('hex'), snapshot.id);
+    expect(() => restoreSnapshot(fixture.db, snapshot.id, 2)).toThrow(/导图/);
+    expect(listSnapshots(fixture.db)).toHaveLength(1);
+    expect(fixture.state().mindMap!.nodes[0].parentId).toBeNull();
   });
   it('只读预览校验摘要与格式并显示原稿规模，不能创建新历史或变更当前稿', () => {
     fixture.change({ type: 'createKnowledge', body: '雨落下来', source: '出处', categoryId: fixture.state().categories[0].id, tagIds: [] });

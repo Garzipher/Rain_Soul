@@ -7,7 +7,8 @@ import type { SnapshotSummary, SnapshotPreview } from '../../shared/snapshots';
 import { snapshotManuscript } from './snapshot-export';
 import { sourceAssetTables, legacySourceAssetTables } from './source-schema';
 import { readSourceAssets, validateSourcePayload, normalizeSourceCoordinates } from './source-document';
-import { assertNoUnarchivedMindMap } from './mind-map-db';
+import { normalizeMindMap } from '../../shared/mind-map-graph';
+import { mindMapEdgeSchema, mindMapNodeSchema } from '../../shared/mind-map-schema';
 export type { SnapshotSummary } from '../../shared/snapshots';
 
 interface SnapshotRow { id: string; title: string; payload_json: string; payload_hash: string }
@@ -18,9 +19,10 @@ const tables = [
   'style_profile', 'style_default', 'chapter_style', 'asset_history',
 ] as const;
 const learningTables = ['learning_course', 'learning_volume', 'learning_seed'] as const;
+const mindMapTables = ['mind_map_node', 'mind_map_edge', 'mind_map_layout', 'mind_map_viewport'] as const;
 const hash = (payload: string) => createHash('sha256').update(payload).digest('hex');
 const present = (db: Database.Database, table: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
-const contentTables = (db: Database.Database) => [...tables, ...learningTables.filter(table => present(db, table)), ...sourceAssetTables.filter(table => present(db, table))];
+const contentTables = (db: Database.Database, includeMindMap = false) => [...tables, ...learningTables.filter(table => present(db, table)), ...sourceAssetTables.filter(table => present(db, table)), ...(includeMindMap ? mindMapTables.filter(table => present(db, table)) : [])];
 
 function validTitle(title: string): string {
   if (typeof title !== 'string' || !title.trim() || title.trim().length > 200) throw new Error('快照名称无效。');
@@ -32,20 +34,24 @@ function ensureTable(db: Database.Database, name: string) {
   if (!found) throw new Error('当前作品数据库缺少资产表，无法创建快照。');
 }
 
-function capture(db: Database.Database): Record<string, unknown[]> {
+function capture(db: Database.Database, includeMindMap = false): Record<string, unknown[]> {
   for (const table of tables) ensureTable(db, table);
-  return Object.fromEntries(contentTables(db).map(table => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
+  return Object.fromEntries(contentTables(db, includeMindMap).map(table => [table, db.prepare(`SELECT * FROM ${table}`).all()]));
 }
 
 function createSnapshotRow(db: Database.Database, title: string, kind: 'manual' | 'safety', sourceSnapshotId: string | null): SnapshotSummary {
-  assertNoUnarchivedMindMap(db);
   const id = randomUUID();
   const createdAt = new Date().toISOString();
   const metadata = db.prepare('SELECT revision,deleted_at FROM work_meta').get() as { revision: number; deleted_at: string | null } | undefined;
   if (!metadata || metadata.deleted_at) throw new Error('当前作品不可创建快照。');
   const sourceRevision = metadata.revision;
-  const payload = JSON.stringify(capture(db));
-  const payloadVersion = sourceAssetTables.every(table => present(db, table)) ? 3 : legacySourceAssetTables.every(table => present(db, table)) ? 2 : 1;
+  const hasMindMap = mindMapTables.some(table => present(db, table) && db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get());
+  if (hasMindMap && (!mindMapTables.every(table => present(db, table)) || !sourceAssetTables.every(table => present(db, table)))) throw new Error('导图或来源表不完整，无法创建快照。');
+  const includeMindMap = !!hasMindMap;
+  const content = capture(db, includeMindMap);
+  const payloadVersion = includeMindMap ? 4 : sourceAssetTables.every(table => present(db, table)) ? 3 : legacySourceAssetTables.every(table => present(db, table)) ? 2 : 1;
+  if (includeMindMap) { validatePayload(db, content, payloadVersion); validateSourcePayload(content); }
+  const payload = JSON.stringify(content);
   db.prepare('INSERT INTO snapshot(id,title,kind,created_at,source_snapshot_id,payload_json,payload_hash,source_revision,schema_version) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(id, title, kind, createdAt, sourceSnapshotId, payload, hash(payload), sourceRevision, payloadVersion);
   return { id, title, kind, createdAt, sourceSnapshotId, sourceRevision, schemaVersion: payloadVersion };
@@ -74,7 +80,7 @@ export function listSnapshots(db: Database.Database): SnapshotSummary[] {
 }
 
 function validatePayload(db: Database.Database, payload: Record<string, unknown>, version: number) {
-  const names = [...tables, ...learningTables.filter(table => Object.hasOwn(payload ?? {}, table)), ...(version === 3 ? sourceAssetTables : version === 2 ? legacySourceAssetTables : [])];
+  const names = [...tables, ...learningTables.filter(table => Object.hasOwn(payload ?? {}, table)), ...(version === 4 || version === 3 ? sourceAssetTables : version === 2 ? legacySourceAssetTables : []), ...(version === 4 ? mindMapTables : [])];
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length !== names.length) throw new Error('快照内容校验失败。');
   for (const table of names) {
     if (!Array.isArray(payload[table])) throw new Error('快照内容校验失败。');
@@ -86,6 +92,22 @@ function validatePayload(db: Database.Database, payload: Record<string, unknown>
         || Object.values(row).some(value => value !== null && typeof value !== 'string' && (typeof value !== 'number' || !Number.isFinite(value)))) throw new Error('快照字段校验失败。');
       if (table === 'chapter') validateDocument(JSON.parse(row.document_json as string));
     }
+  }
+  if (version === 4) {
+    try {
+      const workId = (payload.work_meta as { id: string }[])[0]?.id;
+      const nodes = (payload.mind_map_node as Array<Record<string, unknown>>).map(row => {
+        if (row.read_only !== 0 && row.read_only !== 1) throw new Error('节点状态无效');
+        if (!Number.isSafeInteger(row.sort_order) || (row.sort_order as number) < 0) throw new Error('节点排序无效');
+        return mindMapNodeSchema.parse({ id: row.id, scopeId: row.scope_id, parentId: row.parent_id, title: row.title, note: row.note, referenceEntryId: row.reference_entry_id, readOnly: !!row.read_only, deletedAt: row.deleted_at });
+      });
+      const edges = (payload.mind_map_edge as Array<Record<string, unknown>>).map(row => mindMapEdgeSchema.parse({ id: row.id, scopeId: row.scope_id, sourceId: row.source_id, targetId: row.target_id, label: row.label, controlPoints: JSON.parse(row.control_points_json as string), deletedAt: row.deleted_at }));
+      const layouts = (payload.mind_map_layout as Array<Record<string, unknown>>).map(row => z.object({ nodeId: z.uuid(), x: z.number().finite(), y: z.number().finite(), collapsed: z.union([z.literal(0), z.literal(1)]) }).strict().parse({ nodeId: row.node_id, x: row.x, y: row.y, collapsed: row.collapsed })).map(row => ({ ...row, collapsed: !!row.collapsed }));
+      const viewports = z.array(z.object({ scope_id: z.uuid(), x: z.number().finite(), y: z.number().finite(), zoom: z.number().finite().min(0.1).max(4) }).strict()).max(1).parse(payload.mind_map_viewport);
+      if (nodes.some(node => node.scopeId !== workId) || edges.some(edge => edge.scopeId !== workId || edge.sourceId === edge.targetId) || viewports.some(viewport => viewport.scope_id !== workId)) throw new Error('作用域或关联无效');
+      const normalized = normalizeMindMap(nodes, edges, layouts);
+      if (normalized.edges.length !== edges.length || normalized.layouts.length !== layouts.length) throw new Error('关联或布局悬空');
+    } catch (error) { throw new Error(`快照导图关系校验失败：${error instanceof Error ? error.message : '无效内容'}`, { cause: error }); }
   }
   validateLearningPayload(payload);
   const meta = (payload.work_meta as { id: string; title: string; deleted_at: string | null }[]);
@@ -105,14 +127,15 @@ export function validateLearningPayload(payload: Record<string, unknown>) {
 
 /** 原hash先校验，旧固定表集合校验后仅在内存补空新关系，不改历史hash。 */
 export function readCompatiblePayload(db: Database.Database, row: SnapshotRow & { schema_version: number }): Record<string, unknown[]> {
-  if (row.schema_version !== 1 && row.schema_version !== 2 && row.schema_version !== 3) throw new Error('快照格式版本不支持，未修改当前作品。');
+  if (![1, 2, 3, 4].includes(row.schema_version)) throw new Error('快照格式版本不支持，未修改当前作品。');
   if (hash(row.payload_json) !== row.payload_hash) throw new Error('快照内容校验失败。');
   let payload: Record<string, unknown>;
   try { payload = JSON.parse(row.payload_json) as Record<string, unknown>; } catch { throw new Error('快照内容校验失败。'); }
   if (row.schema_version === 2 && Array.isArray(payload?.source_segment)) normalizeSourceCoordinates(payload as Record<string, unknown[]>);
+  if (row.schema_version === 4 && !mindMapTables.every(table => present(db, table))) throw new Error('当前作品缺少导图表，无法恢复快照。');
   validatePayload(db, payload, row.schema_version);
   if (row.schema_version >= 2) validateSourcePayload(payload as Record<string, unknown[]>);
-  for (const table of contentTables(db)) if (!Object.hasOwn(payload, table)) payload[table] = [];
+  for (const table of contentTables(db, true)) if (!Object.hasOwn(payload, table)) payload[table] = [];
   return payload as Record<string, unknown[]>;
 }
 
@@ -138,7 +161,7 @@ export function previewSnapshot(db: Database.Database, snapshotId: string): Snap
 }
 
 function restoreRows(db: Database.Database, payload: Record<string, unknown>) {
-  const names = contentTables(db);
+  const names = contentTables(db, true);
   // 同一事务中替换完整关系图，直到重新插入全部稳定 ID 后才检查外键。
   db.pragma('defer_foreign_keys=ON');
   for (const table of [...names].reverse().filter(table => table !== 'work_meta')) db.exec(`DELETE FROM ${table}`);
