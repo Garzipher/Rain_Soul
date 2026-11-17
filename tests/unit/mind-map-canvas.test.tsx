@@ -16,20 +16,28 @@ describe('思维导图画布', () => {
   afterEach(cleanup);
   it('显示节点和关联边，选中用户节点可保存笔记', async () => {
     const onAction = vi.fn(async () => true);
-    render(<MindMapCanvas state={state} onAction={onAction} />);
+    render(<MindMapCanvas state={state} onAction={onAction} editableProjectionIds={[state.nodes[0].id]} />);
     expect(screen.getByRole('application', { name: '导图画布' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '选择导图节点：笔记点' }));
     fireEvent.change(screen.getByRole('textbox', { name: '节点笔记' }), { target: { value: '新笔记' } });
     fireEvent.click(screen.getByRole('button', { name: '保存笔记' }));
     await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'updateMindMapNote', id: '22222222-2222-4222-8222-222222222222', note: '新笔记' }));
   });
-  it('剧情投影显示为只读，不能提交笔记动作', () => {
+  it('剧情投影的摘要可在导图中编辑并写回', async () => {
     const onAction = vi.fn(async () => true);
-    render(<MindMapCanvas state={state} onAction={onAction} />);
+    render(<MindMapCanvas state={state} onAction={onAction} editableProjectionIds={[state.nodes[0].id]} />);
     fireEvent.click(screen.getByRole('button', { name: '选择导图节点：主题' }));
-    expect(screen.getByRole('textbox', { name: '节点笔记' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '保存笔记' })).toBeDisabled();
-    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox', { name: '节点笔记' }), { target: { value: '剧情摘要' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存笔记' }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'updateMindMapNote', id: state.nodes[0].id, note: '剧情摘要' }));
+  });
+  it('编辑笔记期间通知工作区存在未保存草稿', async () => {
+    const onDirtyChange = vi.fn();
+    render(<MindMapCanvas state={state} onAction={vi.fn(async () => true)} onDirtyChange={onDirtyChange} editableProjectionIds={[state.nodes[0].id]} />);
+    fireEvent.change(screen.getByRole('textbox', { name: '节点笔记' }), { target: { value: '未保存' } });
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    fireEvent.click(screen.getByRole('button', { name: '放弃笔记' }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
   it('缩放画布后保存视口，并限制缩放范围', async () => {
     const onAction = vi.fn(async () => true);

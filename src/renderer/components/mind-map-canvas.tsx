@@ -8,6 +8,8 @@ export interface MindMapCanvasProps {
   busy?: boolean;
   onAction: (action: AssetAction) => Promise<boolean>;
   onSelectNode?: (id: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  editableProjectionIds?: readonly string[];
 }
 
 function nodePosition(node: MindMapNode, index: number, layout: NonNullable<AssetState['mindMap']>['layouts'][number] | undefined) {
@@ -15,7 +17,7 @@ function nodePosition(node: MindMapNode, index: number, layout: NonNullable<Asse
   return { left: 32 + (index % 3) * 220, top: 28 + Math.floor(index / 3) * 116 };
 }
 
-export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: MindMapCanvasProps) {
+export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onDirtyChange, editableProjectionIds = [] }: MindMapCanvasProps) {
   const [selectedId, setSelectedId] = useState(state.nodes.find(node => !node.deletedAt)?.id ?? '');
   const [note, setNote] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -25,10 +27,13 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
   const dragCleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   useEffect(() => () => dragCleanup.current?.(), []);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => { setViewport(state.viewport); }, [state.viewport]);
   const layouts = useMemo(() => new Map(state.layouts.map(layout => [layout.nodeId, layout])), [state.layouts]);
   const nodes = state.nodes.filter(node => !node.deletedAt);
   const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
+  const editable = selected && (!selected.readOnly || editableProjectionIds.includes(selected.id));
   const positions = new Map(nodes.map((node, index) => [node.id, moving?.id === node.id ? moving : nodePosition(node, index, layouts.get(node.id))]));
   async function saveView(next: typeof viewport) {
     const previous = viewport;
@@ -60,7 +65,7 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
   }
   async function saveNote() {
-    if (!selected || selected.readOnly || !dirty) return;
+    if (!selected || !editable || !dirty) return;
     setError('');
     try {
       if (await onAction({ type: 'updateMindMapNote', id: selected.id, note })) setDirty(false);
@@ -77,7 +82,7 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
       <button type="button" className="secondary" title="缩小画布" aria-label="缩小画布" disabled={busy || viewport.zoom <= 0.1} onClick={() => void saveView({ ...viewport, zoom: Math.max(0.1, Math.round((viewport.zoom - 0.2) * 10) / 10) })}>−</button>
       <output aria-label="画布缩放比例">{Math.round(viewport.zoom * 100)}%</output>
       <button type="button" className="secondary" title="放大画布" aria-label="放大画布" disabled={busy || viewport.zoom >= 4} onClick={() => void saveView({ ...viewport, zoom: Math.min(4, Math.round((viewport.zoom + 0.2) * 10) / 10) })}>+</button>
-      <button type="button" className="secondary" disabled={busy || !selected || selected.readOnly || !dirty} onClick={() => void saveNote()}>保存笔记</button>
+      <button type="button" className="secondary" disabled={busy || !editable || !dirty} onClick={() => void saveNote()}>保存笔记</button>
       <button type="button" className="secondary" disabled={busy || !dirty} onClick={() => { setNote(selected?.note ?? ''); setDirty(false); setError(''); }}>放弃笔记</button>
     </div>
     {error && <p className="mind-map-error" role="alert">{error}</p>}
@@ -96,6 +101,6 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode }: M
       })}
       </div>
     </div>
-    {selected && <aside className="mind-map-note" aria-label="节点笔记"><h3>{selected.title}</h3><p>{selected.readOnly ? '剧情投影节点请在目录详情中编辑。' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || selected.readOnly} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
+    {selected && <aside className="mind-map-note" aria-label="节点笔记"><h3>{selected.title}</h3><p>{editableProjectionIds.includes(selected.id) ? '剧情摘要' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || !editable} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
   </section>;
 }
