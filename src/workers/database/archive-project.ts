@@ -12,12 +12,13 @@ import { readAssets } from './assets';
 import { rebuildAssetSearch } from './assets-search';
 import { sourceAssetTables, legacySourceAssetTables, sourceSchema as legacySourceSchema } from './source-schema';
 import { readSourceAssets, normalizeSourceCoordinates } from './source-document';
-import { validateLearningPayload } from './snapshots';
+import { readCompatiblePayload, validateLearningPayload } from './snapshots';
 import { globalKnowledgeOriginSchema } from '../../shared/global-work-copy';
 import { assertNoUnarchivedMindMap } from './mind-map-db';
 
 const oldTables = ['work_meta', 'volume', 'chapter', 'category', 'tag', 'knowledge_entry', 'knowledge_tag', 'knowledge_history', 'outline_node', 'outline_knowledge', 'foreshadow', 'evidence', 'style_profile', 'style_default', 'chapter_style', 'asset_history'] as const;
 const tables = [...oldTables, ...sourceAssetTables];
+const mindMapTables = ['mind_map_node', 'mind_map_edge', 'mind_map_layout', 'mind_map_viewport'] as const;
 const conversationTables = ['conversation', 'conversation_message'] as const;
 type Row = Record<string, string | number | null>;
 type Payload = Record<string, Row[]>;
@@ -151,10 +152,10 @@ function copySnapshots(source: Database.Database, target: Database.Database, old
   const insert = target.prepare('INSERT INTO snapshot VALUES(?,?,?,?,?,?,?,?,?)');
   for (const row of rows) {
     checkRow(target, 'snapshot', row);
-    if (![1, 2, 3].includes(row.schema_version as number) || hash(row.payload_json as string) !== row.payload_hash || (row.source_snapshot_id !== null && !ids.has(row.source_snapshot_id))) throw new Error('归档快照版本、来源或 hash 校验失败。');
+    if (![1, 2, 3, 4].includes(row.schema_version as number) || hash(row.payload_json as string) !== row.payload_hash || (row.source_snapshot_id !== null && !ids.has(row.source_snapshot_id))) throw new Error('归档快照版本、来源或 hash 校验失败。');
     let payload: Payload;
     try { payload = JSON.parse(row.payload_json as string) as Payload; } catch { throw new Error('归档快照格式无效。'); }
-    const allowed = row.schema_version === 1 ? oldTables : row.schema_version === 2 ? [...oldTables, ...legacySourceAssetTables] : tables;
+    const allowed = row.schema_version === 1 ? oldTables : row.schema_version === 2 ? [...oldTables, ...legacySourceAssetTables] : row.schema_version === 4 ? [...tables, ...mindMapTables] : tables;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).some(key => ![...allowed, ...learning].includes(key))
       || allowed.some(table => !Array.isArray(payload[table]))) throw new Error('归档快照表集合无效。');
     validateLearningPayload(payload);
@@ -162,10 +163,15 @@ function copySnapshots(source: Database.Database, target: Database.Database, old
     for (const table of sourceAssetTables) if (!Object.hasOwn(payload, table)) payload[table] = [];
     if (row.schema_version === 2) normalizeSourceCoordinates(payload);
     const check = trustedDb();
-    try { check.transaction(() => { insertRows(check, payload); checkGraph(check, oldId); })(); }
+    try { check.transaction(() => {
+      const basePayload = Object.fromEntries(tables.map(table => [table, payload[table]]));
+      insertRows(check, basePayload); checkGraph(check, oldId);
+      if (row.schema_version === 4) readCompatiblePayload(check, { id: String(row.id), title: String(row.title), payload_json: String(row.payload_json), payload_hash: String(row.payload_hash), schema_version: 4 });
+    })(); }
     catch (error) { throw new Error(`归档快照关系校验失败：${error instanceof Error ? error.message : '无效内容'}`, { cause: error }); }
     finally { check.close(); }
     payload.work_meta[0].id = newId;
+    if (row.schema_version === 4) for (const table of ['mind_map_node', 'mind_map_edge', 'mind_map_viewport']) for (const item of payload[table]) item.scope_id = newId;
     if (oldId !== newId) remapSources(payload, identities);
     if (row.schema_version === 1) for (const table of sourceAssetTables) delete payload[table];
     if (row.schema_version === 2) delete payload.source_capture;

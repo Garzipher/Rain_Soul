@@ -30,6 +30,18 @@ function changed(input: ParsedProjectArchive, callback: (db: Database.Database) 
 }
 
 describe('归档数据库隔离重建', () => {
+  it('有导图历史快照的作品可归档、导入并恢复导图', async () => {
+    const { projects, source, work } = setup();
+    const nodeId = randomUUID();
+    source.prepare('INSERT INTO mind_map_node VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(nodeId, work.id, '主题', '笔记');
+    const snapshot = createSnapshot(source, '导图快照');
+    source.prepare('DELETE FROM mind_map_node').run();
+    const input = archive(work.id, await exportProjectDatabase(projects, work.id, work.revision));
+    const id = importArchivedProject(projects, input, randomUUID());
+    const imported = new Database(join(projects, id, 'project.sqlite')); databases.push(imported);
+    restoreSnapshot(imported, snapshot.id, 1);
+    expect(imported.prepare('SELECT title,note,scope_id FROM mind_map_node').get()).toEqual({ title: '主题', note: '笔记', scope_id: id });
+  });
   it('存在尚不受归档支持的导图数据时拒绝导出，保留原作品', async () => {
     const { projects, source, work } = setup();
     source.prepare('INSERT INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,NULL,?,?,NULL,0,0,NULL)').run(randomUUID(), work.id, '节点', '笔记');
