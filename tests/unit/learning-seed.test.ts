@@ -45,6 +45,29 @@ describe('项目开发学习作品', () => {
     expect(readdirSync(join(directory, 'Projects'))).toEqual([course.id]);
   });
 
+  it('课程卷章以只读节点显示，增量更新保留用户笔记', () => {
+    seed();
+    const repository = new WorkRepository(directory);
+    try {
+      let work = repository.openWork(course.id);
+      const volume = course.volumes[0], chapter = volume.chapters[0];
+      expect(work.assets!.mindMap!.nodes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: volume.id, parentId: null, title: volume.title, readOnly: true }),
+        expect.objectContaining({ id: chapter.id, parentId: volume.id, title: chapter.title, readOnly: true }),
+      ]));
+      work = repository.manageAssets({ workId: work.id, expectedRevision: work.revision, operationId: randomUUID(), action: { type: 'createMindMapNode', parentId: chapter.id, title: '我的内容点' } });
+      const node = work.assets!.mindMap!.nodes.find(item => item.title === '我的内容点')!;
+      repository.manageAssets({ workId: work.id, expectedRevision: work.revision, operationId: randomUUID(), action: { type: 'updateMindMapNote', id: node.id, note: '我的笔记' } });
+      const next = { key: 'foundation/02', id: randomUUID(), title: '新增章', document: emptyDocument() };
+      course.volumes[0].chapters.push(next); seed();
+      work = repository.openWork(course.id);
+      expect(work.assets!.mindMap!.nodes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: next.id, parentId: volume.id, readOnly: true }),
+        expect.objectContaining({ id: node.id, parentId: chapter.id, note: '我的笔记', readOnly: false }),
+      ]));
+    } finally { repository.close(); }
+  });
+
   it('schema 3课程重启保留学习笔记，新增章节离线搜索立即可用', () => {
     seed(); const db = database();
     expect(db.pragma('user_version', { simple: true })).toBe(9);

@@ -87,6 +87,26 @@ function appendCourse(db: Database.Database, course: LearningCourse): boolean {
   return changed;
 }
 
+/** 教材节点只投影课程结构，用户节点和笔记始终独立保存。 */
+function appendCourseMap(db: Database.Database, course: LearningCourse): boolean {
+  let changed = false;
+  const read = db.prepare('SELECT scope_id AS scopeId,parent_id AS parentId,read_only AS readOnly FROM mind_map_node WHERE id=?');
+  const insert = db.prepare('INSERT INTO mind_map_node(id,scope_id,parent_id,title,note,reference_entry_id,read_only,sort_order,deleted_at) VALUES(?,?,?,?,\'\',NULL,1,?,NULL)');
+  const add = (id: string, parentId: string | null, title: string, order: number) => {
+    const existing = read.get(id) as { scopeId: string; parentId: string | null; readOnly: number } | undefined;
+    if (existing) { if (existing.scopeId !== course.id || existing.parentId !== parentId || existing.readOnly !== 1) throw invalidFile(); return; }
+    insert.run(id, course.id, parentId, title, order); changed = true;
+  };
+  course.volumes.forEach((volume, index) => {
+    if (!db.prepare('SELECT 1 FROM learning_volume WHERE volume_id=?').get(volume.id)) return;
+    add(volume.id, null, volume.title, index);
+    volume.chapters.forEach((chapter, chapterIndex) => {
+      if (db.prepare('SELECT 1 FROM learning_seed WHERE chapter_id=?').get(chapter.id)) add(chapter.id, volume.id, chapter.title, chapterIndex);
+    });
+  });
+  return changed;
+}
+
 function updateCourse(directory: string, course: LearningCourse) {
   const file = join(directory, 'project.sqlite');
   assertSafePath(file);
@@ -104,7 +124,9 @@ function updateCourse(directory: string, course: LearningCourse) {
     db.transaction(() => {
       const metadata = db.prepare('SELECT deleted_at FROM work_meta').get() as { deleted_at: string | null };
       if (metadata.deleted_at) return;
-      if (appendCourse(db, course)) {
+      const addedCourse = appendCourse(db, course);
+      const addedMap = appendCourseMap(db, course);
+      if (addedCourse || addedMap) {
         db.prepare('UPDATE work_meta SET revision = revision + 1, updated_at = ?').run(new Date().toISOString());
       }
     }).immediate();
@@ -132,6 +154,7 @@ export function ensureLearningWork(projectsDirectory: string, input: LearningCou
       opened.prepare('INSERT INTO work_meta (id, title, revision, updated_at) VALUES (?, ?, 1, ?)')
         .run(course.id, course.title, new Date().toISOString());
       appendCourse(opened, course);
+      appendCourseMap(opened, course);
     }).immediate();
     opened.close();
     db = undefined;

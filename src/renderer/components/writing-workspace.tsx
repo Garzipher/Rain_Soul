@@ -10,6 +10,7 @@ import { ChapterTree, type MenuEvent, type StructureTarget } from './chapter-tre
 import type { Textbook } from '../../shared/textbook';
 import { LearningChapter } from './learning-chapter';
 import { PlotWorkspace } from './plot-workspace';
+import { LearningMindMap } from './learning-mind-map';
 import { ForeshadowWorkspace } from './foreshadow-workspace';
 import type { SnapshotPanelProps } from './snapshot-panel';
 import type { AiWorkspaceProps } from './ai-workspace';
@@ -104,7 +105,8 @@ export function WritingWorkspace(props: WritingWorkspaceProps) {
   useEffect(() => {
     if (!props.busy && pendingFocus.current === tab) { tabsRef.current?.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)?.focus(); pendingFocus.current = null; }
   }, [tab, props.busy]);
-  const tabDefinitions: { id: WorkTab; label: string }[] = [{ id: 'body', label: '正文' }, { id: 'plot', label: '剧情架构' }, { id: 'foreshadow', label: '伏笔架构' }];
+  const isLearning = props.textbook?.workId === props.work.id;
+  const tabDefinitions: { id: WorkTab; label: string }[] = [{ id: 'body', label: '正文' }, { id: 'plot', label: isLearning ? '学习笔记' : '剧情架构' }, { id: 'foreshadow', label: '伏笔架构' }];
   const statusText = { clean: '已保存', dirty: '待保存', saving: '保存中…', failed: '保存失败' }[props.status.phase];
   async function selectTab(next: WorkTab) {
     if (next === tab || props.busy) return;
@@ -148,7 +150,7 @@ export function WritingWorkspace(props: WritingWorkspaceProps) {
       {tool === 'snapshots' && <Suspense fallback={<p role="status">正在打开版本历史…</p>}><SnapshotPanel {...props.snapshots} busy={props.busy} revision={props.work.revision} /></Suspense>}
     </WorkspaceToolDialog>
     {tab !== 'body' ? <div className="architecture-placeholder" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-      {props.work.assets ? (tab === 'plot' ? <PlotWorkspace key={props.assetRecovery} work={props.work} assets={props.work.assets} busy={props.busy} onAction={props.onAssetAction} onLocate={locate} onDirtyChange={props.onAssetDirtyChange} selectedId={selectedOutlineId} onSelectForeshadow={id => locateAsset('foreshadow', id)} /> : <ForeshadowWorkspace key={props.assetRecovery} work={props.work} assets={props.work.assets} busy={props.busy} onAction={props.onAssetAction} onLocate={locate} onDirtyChange={props.onAssetDirtyChange} selectedId={selectedForeshadowId} onSelectOutline={(id) => { void props.changeTab(() => { setSelectedOutlineId(id); setTab('plot'); }); }} />) : <Placeholder onReturn={props.onReturn} />}
+      {props.work.assets ? (tab === 'plot' ? isLearning && props.work.assets.mindMap ? <LearningMindMap key={props.assetRecovery} state={props.work.assets.mindMap} busy={props.busy} onAction={props.onAssetAction} onDirtyChange={props.onAssetDirtyChange} /> : <PlotWorkspace key={props.assetRecovery} work={props.work} assets={props.work.assets} busy={props.busy} onAction={props.onAssetAction} onLocate={locate} onDirtyChange={props.onAssetDirtyChange} selectedId={selectedOutlineId} onSelectForeshadow={id => locateAsset('foreshadow', id)} /> : <ForeshadowWorkspace key={props.assetRecovery} work={props.work} assets={props.work.assets} busy={props.busy} onAction={props.onAssetAction} onLocate={locate} onDirtyChange={props.onAssetDirtyChange} selectedId={selectedForeshadowId} onSelectOutline={(id) => { void props.changeTab(() => { setSelectedOutlineId(id); setTab('plot'); }); }} />) : <Placeholder onReturn={props.onReturn} />}
     </div> : tab === 'body' && <div className={`workspace ${chaptersCollapsed ? 'chapters-collapsed' : ''}`} id="panel-body" role="tabpanel" aria-labelledby="tab-body">
       <div id="writing-chapters" className="writing-chapters" inert={chaptersCollapsed} aria-hidden={chaptersCollapsed}>
       <ChapterTree work={props.work} draft={props.draft} busy={props.busy} onSelectChapter={props.onSelectChapter} onAddChapter={props.onAddChapter} onAddVolume={props.onAddVolume} onSelectVolume={props.onSelectVolume} onMenu={props.onMenu} />

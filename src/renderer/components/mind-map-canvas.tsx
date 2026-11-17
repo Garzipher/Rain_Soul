@@ -10,6 +10,7 @@ export interface MindMapCanvasProps {
   onSelectNode?: (id: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   editableProjectionIds?: readonly string[];
+  initialSelectedId?: string;
 }
 
 function defaultPositions(nodes: MindMapNode[]) {
@@ -31,8 +32,8 @@ function defaultPositions(nodes: MindMapNode[]) {
   return result;
 }
 
-export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onDirtyChange, editableProjectionIds = [] }: MindMapCanvasProps) {
-  const [selectedId, setSelectedId] = useState(state.nodes.find(node => !node.deletedAt)?.id ?? '');
+export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onDirtyChange, editableProjectionIds = [], initialSelectedId }: MindMapCanvasProps) {
+  const [selectedId, setSelectedId] = useState(initialSelectedId ?? state.nodes.find(node => !node.deletedAt)?.id ?? '');
   const [note, setNote] = useState('');
   const [dirty, setDirty] = useState(false);
   const [title, setTitle] = useState('');
