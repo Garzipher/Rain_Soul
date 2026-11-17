@@ -11,8 +11,8 @@ describe('剧情与伏笔正式资产', () => {
     const chapter = state.mindMap!.nodes.find(node => node.title === '第一章')!.id;
     state = fixture.change({ type: 'createMindMapNode', parentId: chapter, title: '内容点' });
     const point = state.mindMap!.nodes.find(node => node.title === '内容点')!.id;
-    state = fixture.change({ type: 'updateMindMapNote', id: point, note: '正文之外的学习笔记' });
-    state = fixture.change({ type: 'setMindMapLayout', nodeId: point, x: 120, y: 80, collapsed: false });
+    fixture.change({ type: 'updateMindMapNote', id: point, note: '正文之外的学习笔记' });
+    fixture.change({ type: 'setMindMapLayout', nodeId: point, x: 120, y: 80, collapsed: false });
     state = fixture.change({ type: 'createMindMapEdge', sourceId: root, targetId: point, label: '关联', controlPoints: [{ x: 12, y: 16 }] });
     expect(state.mindMap!.nodes.find(node => node.id === point)).toMatchObject({ parentId: chapter, note: '正文之外的学习笔记' });
     expect(state.mindMap!.layouts).toContainEqual({ nodeId: point, x: 120, y: 80, collapsed: false });
