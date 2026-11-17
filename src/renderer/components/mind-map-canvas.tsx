@@ -21,13 +21,15 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
   const [selectedId, setSelectedId] = useState(state.nodes.find(node => !node.deletedAt)?.id ?? '');
   const [note, setNote] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [title, setTitle] = useState('');
+  const [titleDirty, setTitleDirty] = useState(false);
   const [error, setError] = useState('');
   const [viewport, setViewport] = useState(state.viewport);
   const [moving, setMoving] = useState<{ id: string; left: number; top: number } | null>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
   useEffect(() => () => dragCleanup.current?.(), []);
-  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => { onDirtyChange?.(dirty || titleDirty); }, [dirty, titleDirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => { setViewport(state.viewport); }, [state.viewport]);
   const layouts = useMemo(() => new Map(state.layouts.map(layout => [layout.nodeId, layout])), [state.layouts]);
@@ -71,8 +73,14 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
       if (await onAction({ type: 'updateMindMapNote', id: selected.id, note })) setDirty(false);
     } catch (reason) { setError(reason instanceof Error ? reason.message : '导图笔记保存失败，输入已保留。'); }
   }
+  async function saveTitle() {
+    if (!selected || !editable || !titleDirty || !title.trim()) return;
+    setError('');
+    try { if (await onAction({ type: 'renameMindMapNode', id: selected.id, title: title.trim() })) setTitleDirty(false); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '节点标题保存失败，输入已保留。'); }
+  }
   function selectNode(id: string) {
-    if (dirty) { setError('请先保存或放弃当前笔记。'); return; }
+    if (dirty || titleDirty) { setError('请先保存或放弃当前更改。'); return; }
     const next = nodes.find(node => node.id === id);
     setSelectedId(id); setNote(next?.note ?? ''); setError(''); onSelectNode?.(id);
   }
@@ -101,6 +109,6 @@ export function MindMapCanvas({ state, busy = false, onAction, onSelectNode, onD
       })}
       </div>
     </div>
-    {selected && <aside className="mind-map-note" aria-label="节点笔记"><h3>{selected.title}</h3><p>{editableProjectionIds.includes(selected.id) ? '剧情摘要' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || !editable} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
+    {selected && <aside className="mind-map-note" aria-label="节点笔记"><label>节点标题<input aria-label="节点标题" value={titleDirty ? title : selected.title} disabled={busy || !editable} onChange={event => { setTitle(event.target.value); setTitleDirty(true); }} /></label><button type="button" className="secondary" disabled={busy || !editable || !titleDirty || !title.trim()} onClick={() => void saveTitle()}>保存标题</button><button type="button" className="secondary" disabled={busy || !titleDirty} onClick={() => { setTitleDirty(false); setError(''); }}>放弃标题</button><p>{editableProjectionIds.includes(selected.id) ? '剧情摘要' : '节点笔记'}</p><textarea aria-label="节点笔记" value={dirty ? note : selected.note} disabled={busy || !editable} onChange={event => { setNote(event.target.value); setDirty(true); }} /></aside>}
   </section>;
 }

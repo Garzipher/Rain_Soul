@@ -31,6 +31,13 @@ describe('思维导图画布', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存笔记' }));
     await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'updateMindMapNote', id: state.nodes[0].id, note: '剧情摘要' }));
   });
+  it('剧情投影可在导图中修改标题', async () => {
+    const onAction = vi.fn(async () => true);
+    render(<MindMapCanvas state={state} onAction={onAction} editableProjectionIds={[state.nodes[0].id]} />);
+    fireEvent.change(screen.getByRole('textbox', { name: '节点标题' }), { target: { value: '新标题' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存标题' }));
+    await waitFor(() => expect(onAction).toHaveBeenCalledWith({ type: 'renameMindMapNode', id: state.nodes[0].id, title: '新标题' }));
+  });
   it('编辑笔记期间通知工作区存在未保存草稿', async () => {
     const onDirtyChange = vi.fn();
     render(<MindMapCanvas state={state} onAction={vi.fn(async () => true)} onDirtyChange={onDirtyChange} editableProjectionIds={[state.nodes[0].id]} />);
