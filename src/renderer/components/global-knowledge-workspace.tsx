@@ -1,6 +1,8 @@
 import { AnimatePresence, m } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import type { GlobalKnowledgeAction, GlobalKnowledgeEntry, GlobalKnowledgePage, GlobalKnowledgeQuery } from '../../shared/global-knowledge';
+import type { GlobalKnowledgeAction, GlobalKnowledgeEntry, GlobalKnowledgePage, GlobalKnowledgeQuery, GlobalTopicMapAction, GlobalTopicMapState } from '../../shared/global-knowledge';
+import { MindMapCanvas } from './mind-map-canvas';
+import type { AssetAction } from '../../shared/assets';
 import { SelectField } from './select-field';
 import { StructureDialog, type StructureDialogState } from './structure-dialog';
 import { readableKnowledgeSource, replaceKnowledgeSource } from '../../shared/knowledge-source';
@@ -13,6 +15,8 @@ interface Props {
   onQuery: (query: GlobalKnowledgeQuery) => void; onAction: (action: GlobalKnowledgeAction) => Promise<boolean>;
   onExtract: () => void; onSettings: () => void; onRetry: () => void; onDirtyChange: (dirty: boolean) => void;
   onUse?: (entry: GlobalKnowledgeEntry) => Promise<boolean>;
+  topicMap?: GlobalTopicMapState & { revision: number } | null; topicBusy?: boolean; topicLoading?: boolean; topicError?: string;
+  onTopicAction?: (action: GlobalTopicMapAction) => Promise<boolean>; onTopicRetry?: () => void;
 }
 interface Draft { id: string | null; body: string; source: string; categoryId: string; tagIds: string[] }
 export function GlobalKnowledgeWorkspace(props: Props) {
@@ -22,8 +26,10 @@ export function GlobalKnowledgeWorkspace(props: Props) {
   const [draft, setDraft] = useState<Draft | null>(null), [baseline, setBaseline] = useState('');
   const [dialog, setDialog] = useState<StructureDialogState | null>(null), [notice, setNotice] = useState('');
   const [using, setUsing] = useState(false), [tagDraft, setTagDraft] = useState<string | null>(null);
+  const [view, setView] = useState<'list' | 'map'>('list'), [newTopic, setNewTopic] = useState(''), [topicParentId, setTopicParentId] = useState('');
+  const [mapDirty, setMapDirty] = useState(false);
   const categoryTrigger = useRef<HTMLButtonElement>(null);
-  const dirty = !!draft && JSON.stringify(draft) !== baseline || tagDraft !== null && !!tagDraft.trim() || props.busy || using;
+  const dirty = !!draft && JSON.stringify(draft) !== baseline || tagDraft !== null && !!tagDraft.trim() || props.busy || using || mapDirty || !!newTopic.trim() || !!props.topicBusy;
   useEffect(() => { props.onDirtyChange(dirty); }, [dirty, props.onDirtyChange]);
   useEffect(() => () => props.onDirtyChange(false), [props.onDirtyChange]);
   const locked = props.busy || using, editing = !!draft || tagDraft !== null;
@@ -46,7 +52,24 @@ export function GlobalKnowledgeWorkspace(props: Props) {
     finally { setUsing(false); }
   }
   const offset = query.offset ?? 0, limit = query.limit ?? 20;
+  const mapAction = async (action: AssetAction): Promise<boolean> => {
+    if (!props.onTopicAction) return false;
+    const topicAction = action.type === 'setMindMapViewport' ? { type: 'setViewport' as const, x: action.x, y: action.y, zoom: action.zoom }
+      : action.type === 'setMindMapLayout' ? { type: 'setNodeLayout' as const, nodeId: action.nodeId, x: action.x, y: action.y, collapsed: action.collapsed }
+      : action.type === 'updateMindMapNote' ? { type: 'updateNodeNote' as const, id: action.id, note: action.note }
+      : action.type === 'renameMindMapNode' ? { type: 'renameNode' as const, id: action.id, title: action.title }
+      : action.type === 'createMindMapEdge' ? { type: 'createEdge' as const, sourceId: action.sourceId, targetId: action.targetId, label: action.label, controlPoints: action.controlPoints }
+      : action.type === 'deleteMindMapEdge' ? { type: 'deleteEdge' as const, id: action.id }
+      : null;
+    return topicAction ? props.onTopicAction(topicAction) : false;
+  };
   return <section className="knowledge-workspace global-knowledge" aria-label="全局知识库">
+    <div className="knowledge-view-switcher" role="tablist" aria-label="全局知识视图"><button role="tab" aria-selected={view === 'list'} disabled={dirty} className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>知识列表</button><button role="tab" aria-selected={view === 'map'} disabled={dirty} className={view === 'map' ? 'active' : ''} onClick={() => setView('map')}>主题导图</button></div>
+    {view === 'map' ? <section className="global-topic-map" aria-label="全局知识主题导图">
+      <div className="knowledge-heading"><p>{props.topicMap?.nodes.filter(node => !node.deletedAt).length ?? 0} 个主题</p><div><SelectField aria-label="上级主题" value={topicParentId} disabled={props.topicBusy || props.topicLoading} onChange={event => setTopicParentId(event.target.value)}><option value="">作为根主题</option>{props.topicMap?.nodes.filter(node => !node.deletedAt).map(node => <option key={node.id} value={node.id}>{node.title}</option>)}</SelectField><input aria-label="新主题名称" value={newTopic} disabled={props.topicBusy || props.topicLoading} onChange={event => setNewTopic(event.target.value)} /><button className="primary" disabled={props.topicBusy || props.topicLoading || !newTopic.trim() || !props.onTopicAction} onClick={() => { const title = newTopic.trim(); void props.onTopicAction?.({ type: 'createNode', parentId: topicParentId || null, title }).then(ok => { if (ok) setNewTopic(''); }); }}>新增主题</button></div></div>
+      {props.topicError && <p role="alert">{props.topicError}<button onClick={props.onTopicRetry}>重试读取</button></p>}
+      {props.topicLoading ? <p role="status">正在读取主题导图…</p> : props.topicMap && <MindMapCanvas state={props.topicMap} busy={props.topicBusy} onAction={mapAction} onDirtyChange={setMapDirty} />}
+    </section> : <>
     <div className="knowledge-heading"><p>{page.total} 条知识 · 所有作品可用</p><div><button className="secondary" disabled={locked || editing} onClick={props.onSettings}>分类管理</button><button className="secondary" disabled={locked || editing} onClick={props.onExtract}>拆书工具</button><button className="primary" disabled={locked || editing || !categories.length} onClick={() => edit()}>新增知识</button></div></div>
     <div className={`knowledge-layout ${collapsed ? 'is-collapsed' : ''}`}>
       <AnimatedCollapse open={!collapsed} triggerRef={categoryTrigger}><nav className="knowledge-categories" aria-label="全局知识分类"><strong>知识分类</strong><button aria-pressed={!query.categoryId} disabled={locked || editing} onClick={() => filter({ categoryId: null })}>全部知识</button>{categories.map(item => <button key={item.id} disabled={locked || editing} aria-pressed={query.categoryId === item.id} onClick={() => filter({ categoryId: item.id })}>{item.parentId ? '↳ ' : ''}{item.name}</button>)}</nav></AnimatedCollapse>
@@ -59,5 +82,6 @@ export function GlobalKnowledgeWorkspace(props: Props) {
         <nav className="knowledge-pagination" aria-label="全局知识分页"><span>共 {page.total} 条</span><button disabled={locked || editing || props.loading || offset === 0} onClick={() => filter({ offset: Math.max(0, offset - limit) })}>上一页</button><span>{Math.floor(offset / limit) + 1} / {Math.max(1, Math.ceil(page.total / limit))}</span><button disabled={locked || editing || props.loading || offset + limit >= page.total} onClick={() => filter({ offset: offset + limit })}>下一页</button></nav>
       </div>
     </div><AnimatePresence>{dialog && <StructureDialog key="global-knowledge-delete" state={dialog} busy={locked} onClose={() => setDialog(null)} />}</AnimatePresence>
+    </>}
   </section>;
 }

@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { GlobalKnowledgeWorkspace } from '../../src/renderer/components/global-knowledge-workspace';
 import { GlobalBookExtractionWorkspace } from '../../src/renderer/components/global-book-extraction-workspace';
-import type { GlobalKnowledgePage, GlobalKnowledgeQuery } from '../../src/shared/global-knowledge';
+import type { GlobalKnowledgePage, GlobalKnowledgeQuery, GlobalTopicMapState } from '../../src/shared/global-knowledge';
 import type { GlobalExtractionPreview } from '../../src/shared/global-book-extraction';
 import { globalSourceStarters } from '../../src/shared/global-source-starter';
 import type { AiPreparedRequest } from '../../src/shared/ai';
@@ -141,6 +141,28 @@ it('全局库标签组合保持多个 ID、筛选重置页码、分页和卡片�
   expect(card).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(card); expect(card).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(card); expect(card).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('全局知识库可以切换到主题导图并维护主题节点', async () => {
+  const page = library();
+  const topicMap: GlobalTopicMapState & { revision: number } = {
+    scopeId: page.libraryId, revision: 1, nodes: [], edges: [], layouts: [], viewport: { x: 0, y: 0, zoom: 1 },
+  };
+  const onTopicAction = vi.fn(async (action: unknown) => {
+    if ((action as { type: string }).type === 'createNode') {
+      topicMap.nodes = [{ id: crypto.randomUUID(), scopeId: page.libraryId, parentId: null, title: 'test学习主题', note: '', referenceEntryId: null, readOnly: false, deletedAt: null }];
+      topicMap.revision += 1;
+    }
+    return true;
+  });
+  render(shell(<GlobalKnowledgeWorkspace page={page} query={{ limit: 20 }} busy={false} loading={false} error=""
+    onQuery={vi.fn()} onAction={vi.fn(async () => true)} onExtract={vi.fn()} onSettings={vi.fn()} onRetry={vi.fn()} onDirtyChange={vi.fn()}
+    topicMap={topicMap} topicBusy={false} topicLoading={false} topicError="" onTopicAction={onTopicAction} onTopicRetry={vi.fn()} />));
+  fireEvent.click(screen.getByRole('tab', { name: '主题导图' }));
+  expect(screen.getByRole('application', { name: '导图画布' })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox', { name: '新主题名称' }), { target: { value: 'test学习主题' } });
+  fireEvent.click(screen.getByRole('button', { name: '新增主题' }));
+  await waitFor(() => expect(onTopicAction).toHaveBeenCalledWith({ type: 'createNode', parentId: null, title: 'test学习主题' }));
 });
 
 it('全局 AI 正在准备时禁止提交已审核摘录，不触发正式入库请求', async () => {
